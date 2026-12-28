@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Statements never belong in git, scrubbed or not
+*.pdf
+samples/
+terms.txt
+node_modules/
+dist/

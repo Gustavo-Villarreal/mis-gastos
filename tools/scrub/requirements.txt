@@ -1,0 +1,4 @@
+pymupdf==2.3
+pypdf==7.4.2
+pytest==9.2.0
+fonttools==4.69.1
