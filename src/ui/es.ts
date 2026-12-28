@@ -20,6 +20,7 @@ export const t = {
     unreadable: "BBVA parece haber cambiado el formato de este PDF. No se guardó nada.",
     pdf: "No se pudo abrir el archivo. Revisa que sea un PDF completo.",
     storage: "No se pudo guardar en este teléfono. Revisa que haya espacio disponible.",
+    offline: "La app funciona, pero no se pudo preparar para usarla sin conexión. Vuelve a abrirla con internet.",
     backup: "Ese archivo no es una copia de seguridad válida. No se cambió nada.",
   },
   password: { title: "Este PDF tiene contraseña", label: "Contraseña", wrong: "Contraseña incorrecta. Inténtalo de nuevo.", open: "Abrir PDF" },

@@ -250,5 +250,5 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
         if (worker.state === "installed" && navigator.serviceWorker.controller) offerUpdate(worker);
       });
     });
-  });
+  }).catch(() => say(t.errors.offline));
 }
