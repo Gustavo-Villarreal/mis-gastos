@@ -8,6 +8,7 @@ import { flowChart, miniBars } from "./charts";
 import { bigMoney, day, dayNumber, fullDate, h, money, month, monthTick, pretty, rounded } from "./dom";
 import { t } from "./es";
 import { topTip, type AdviceActions } from "./advice";
+import { seasonInvite, yearsSection } from "./year";
 import { categoryBadge, flowIcon, icon, plainBadge, uiIcon } from "./icons";
 import { groupList, mismatchNotice, section, type Child } from "./views";
 
@@ -48,6 +49,7 @@ export function homeView(c: Ctx, actions: MoneyActions): Child[] {
     ...c.data.debits.filter((d) => d.periodStart.slice(0, 7) <= m.month && d.periodEnd.slice(0, 7) >= m.month).map(mismatchNotice),
     m.gaps.length > 0 && h("div", { class: "partial-note" }, h("strong", {}, t.home.partial),
       h("ul", {}, ...m.gaps.map((g) => h("li", {}, t.home.gap(g.account, day(g.from), day(g.to)))))),
+    seasonInvite(c),
     confirmSection(c, actions),
     section(t.whereTo, ...groupList(m, m.spent, actions.openCategory),
       m.cardPayments > 0 && h("p", { class: "muted" }, t.home.cardPaid(money(m.cardPayments))),
@@ -137,6 +139,7 @@ export function trendsView(c: Ctx): Child[] {
   const need = (n: number) => h("div", { class: "partial-note" }, h("strong", {}, t.trends.need(have, n)), h("p", {}, t.trends.needHow));
   return [
     averagesHero(c),
+    yearsSection(c),
     section(t.trends.title, h("p", { class: "muted" }, t.trends.hint), flowChart(c.months, bestMonth(c.months))),
     have < AVERAGE_FROM && section(t.trends.averages, need(AVERAGE_FROM)),
     have >= AVERAGE_FROM && have < TREND_FROM && section(t.trends.predict(monthName(nextMonth(c))), need(TREND_FROM)),
