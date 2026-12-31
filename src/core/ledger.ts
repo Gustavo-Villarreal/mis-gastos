@@ -1,10 +1,11 @@
 import { statementLines, type Kind, type Overrides } from "./analyze";
 import { guessCategory, merchantName, type Category } from "./categories";
-import { occurrences, type Commitment } from "./commitments";
+import { occurrences, type Commitment, type Repeat } from "./commitments";
 import { fromDay, toDay } from "./dates";
+import type { Income, Rate } from "./income";
 import type { DebitMovement, DebitStatement, Statement } from "./types";
 
-export const RULE_KINDS = ["spend", "card", "other-card", "own", "income", "refund", "borrowed"] as const;
+export const RULE_KINDS = ["spend", "card", "other-card", "own", "income", "refund", "borrowed", "deposit"] as const;
 export type RuleKind = (typeof RULE_KINDS)[number];
 
 /** What the person said about a movement, or about every movement with the same account. */
@@ -16,9 +17,11 @@ export interface Data {
   overrides: Overrides;
   rules: Record<string, Rule>;
   commitments: Commitment[];
+  incomes: Income[];
+  rate: Rate | null;
 }
 
-export type EntryKind = RuleKind | "loan" | "fee" | "instalment" | "deferred" | "payment" | "full-price" | "deposit";
+export type EntryKind = RuleKind | "loan" | "fee" | "instalment" | "deferred" | "payment" | "full-price";
 
 /** One movement of any account, ready to add up. */
 export interface Entry {
@@ -35,7 +38,7 @@ export interface Entry {
   counts: "out" | "in" | "none";
   /** Shared by every movement with the same shop or account. */
   key: string | null;
-  /** Its fixed expense or loan. */
+  /** Its fixed expense, loan or expected income. */
   commitment: string | null;
   /** The link above, or a possible one, that the person has not confirmed. */
   suggested: string | null;
@@ -137,6 +140,7 @@ export function buildLedger(data: Data): Entry[] {
     });
   }
   entries.sort((a, b) => a.date.localeCompare(b.date));
+  linkIncomes(entries, data);
   setAsideDeposits(entries, data);
   linkCommitments(entries, data);
   return entries;
@@ -153,7 +157,7 @@ function setAsideDeposits(entries: Entry[], data: Data): void {
   for (const e of income) totals.set(sender(e), (totals.get(sender(e)) ?? 0) - e.amount);
   const main = Math.max(0, ...totals.values());
   for (const e of income) {
-    const said = ruleFor(data, e.id, e.key, e.amount) !== undefined || /NOMINA/.test(e.note);
+    const said = e.commitment !== null || ruleFor(data, e.id, e.key, e.amount) !== undefined || /NOMINA/.test(e.note);
     if (said || totals.get(sender(e))! >= main * 0.2) continue;
     e.kind = "deposit";
     e.counts = "none";
@@ -174,9 +178,48 @@ function ruleFor(data: Data, id: string, key: string | null, amount: number): Ru
   const one = data.rules[`one:${id}`];
   if (one) return one;
   const shared = key === null ? undefined : data.rules[key];
+  // Someone who pays back an instalment can also send their share of a dinner.
+  const income = shared?.commitment ? data.incomes.find((i) => i.id === shared.commitment) : undefined;
+  if (income?.currency === "MXN" && Math.abs(-amount - income.amount) > income.amount * 0.3) return undefined;
   // The same account can both send and receive money.
-  const incoming = shared && ["income", "refund", "borrowed"].includes(shared.kind);
+  const incoming = shared && ["income", "refund", "borrowed", "deposit"].includes(shared.kind);
   return shared && (shared.kind === "own" || incoming === amount < 0) ? shared : undefined;
+}
+
+/** Deposits that belong to an expected income: by what the person said, or an exact amount on the right day. */
+function linkIncomes(entries: Entry[], data: Data): void {
+  const byId = new Map(data.incomes.map((i) => [i.id, i]));
+  const taken = new Set<string>();
+  const link = (e: Entry, i: Income) => {
+    e.commitment = i.id;
+    e.kind = i.kind === "payback" ? "refund" : "income";
+    e.counts = counting(e.kind);
+    if (i.category) e.category = i.category;
+  };
+  const open: Entry[] = [];
+  for (const e of entries) {
+    if (e.source !== "debit" || e.amount >= 0) continue;
+    const rule = ruleFor(data, e.id, e.key, e.amount);
+    const i = rule?.commitment ? byId.get(rule.commitment) : undefined;
+    if (i) {
+      link(e, i);
+      const slot = occurrenceNear(i, e.date);
+      if (slot) taken.add(`${i.id}|${slot}`);
+    } else if (!rule && e.kind === "income") open.push(e);
+  }
+  for (const e of open) {
+    // Dollars arrive at a different value each time, so they are never matched by amount.
+    const candidates = data.incomes.flatMap((i) => {
+      if (i.currency !== "MXN" || Math.abs(-e.amount - (i.amount - i.feeFixed - Math.round((i.amount * i.feePercent) / 100))) > 100) return [];
+      const slot = occurrenceNear(i, e.date);
+      return slot && !taken.has(`${i.id}|${slot}`) ? [{ i, slot }] : [];
+    });
+    if (candidates.length !== 1) continue;
+    const { i, slot } = candidates[0]!;
+    taken.add(`${i.id}|${slot}`);
+    e.suggested = i.id;
+    link(e, i);
+  }
 }
 
 const TOLERANCE = { week: 2, fortnight: 4 } as Record<string, number>;
@@ -217,7 +260,7 @@ function linkCommitments(entries: Entry[], data: Data): void {
   }
 }
 
-function occurrenceNear(c: Commitment, date: string): string | undefined {
+function occurrenceNear(c: Repeat, date: string): string | undefined {
   const days = TOLERANCE[c.every] ?? 7;
   const around = occurrences(c, fromDay(toDay(date) - days), fromDay(toDay(date) + days));
   return around.sort((a, b) => Math.abs(toDay(a) - toDay(date)) - Math.abs(toDay(b) - toDay(date)))[0];

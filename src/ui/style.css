@@ -65,7 +65,7 @@ header { position: sticky; top: 0; z-index: 2; padding: calc(var(--s2) + env(saf
 .stepper { display: flex; align-items: center; min-width: 0; }
 .stepper select { appearance: none; min-width: 0; padding: 0 var(--s2); text-align: center; text-align-last: center; font-weight: 650; text-overflow: ellipsis; field-sizing: content; }
 .stepper select::first-letter { text-transform: uppercase; }
-.segments { display: grid; grid-template-columns: repeat(3, 1fr); margin: var(--s1) var(--s2) calc(-1 * var(--s2)); }
+.segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: var(--s1) var(--s2) calc(-1 * var(--s2)); }
 .segments button { padding: 0.3rem 0; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--band-soft); font-size: clamp(0.82rem, 3.8vw, 1rem); }
 .segments button[aria-current] { color: var(--band-ink); border-color: var(--band-ink); }
 
@@ -228,6 +228,10 @@ details ul { padding: 0 0 var(--s3); }
 .two input, .two select { min-width: 0; padding-inline: 0.6rem; }
 .two > * { min-width: 0; }
 .first { margin-right: auto; }
+.stack { display: grid; gap: var(--s2); }
+.adders { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.field { align-content: end; }
+dialog a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--jacaranda); font-weight: 600; }
 .held { padding-left: 3.25rem; }
 .held .row { align-items: center; min-height: 3rem; }
 .held button { margin-right: -1rem; }

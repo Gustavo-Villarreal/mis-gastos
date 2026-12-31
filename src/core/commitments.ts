@@ -6,19 +6,23 @@ export type Every = (typeof EVERY)[number];
 export const VIA = ["debit", "card", "cash", "other"] as const;
 export type Via = (typeof VIA)[number];
 
+/** Something that happens again and again, for an amount in cents. */
+export interface Repeat {
+  amount: number;
+  every: Every;
+  /** Any one date; the others are worked out from it. */
+  next: string;
+  end: string | null;
+}
+
 /** A payment the person knows is coming: a fixed expense or a loan. */
-export interface Commitment {
+export interface Commitment extends Repeat {
   id: string;
   kind: "expense" | "loan";
   name: string;
-  amount: number;
   /** The amount changes a little each time, like electricity. */
   approximate: boolean;
   category: Category;
-  every: Every;
-  /** Any one payment date; the others are worked out from it. */
-  next: string;
-  end: string | null;
   via: Via;
 }
 
@@ -29,10 +33,10 @@ const PER_MONTH: Record<Every, number> = {
   week: 52 / 12, fortnight: 2, month: 1, "two-months": 1 / 2, quarter: 1 / 3, "half-year": 1 / 6, year: 1 / 12,
 };
 
-export const perMonth = (c: Commitment): number => Math.round(c.amount * PER_MONTH[c.every]);
+export const perMonth = (c: Pick<Repeat, "amount" | "every">): number => Math.round(c.amount * PER_MONTH[c.every]);
 
 /** Payment dates between two dates, both included. */
-export function occurrences(c: Commitment, from: string, to: string): string[] {
+export function occurrences(c: Omit<Repeat, "amount">, from: string, to: string): string[] {
   const last = c.end !== null && c.end < to ? c.end : to;
   const out: string[] = [];
   if (c.every === "week") {
@@ -56,10 +60,10 @@ export function occurrences(c: Commitment, from: string, to: string): string[] {
 }
 
 /** The date of payment number n, counting `next` as the first. */
-export function endAfter(c: Commitment, payments: number): string {
+export function endAfter(c: Omit<Repeat, "amount">, payments: number): string {
   const far = dateIn(monthIndex(c.next) + Math.ceil((payments / PER_MONTH[c.every])) + 2, 28);
   return occurrences({ ...c, end: null }, c.next, far)[payments - 1] ?? c.next;
 }
 
-export const paymentsLeft = (c: Commitment, today: string): number | null =>
+export const paymentsLeft = (c: Omit<Repeat, "amount">, today: string): number | null =>
   c.end === null ? null : occurrences(c, today, c.end).length;

@@ -10,7 +10,7 @@ const good = { app: "bank-statement-digest", version: 1, statements: [st], overr
 
 describe("parseBackup", () => {
   it("upgrades the old format", () =>
-    expect(parseBackup(JSON.stringify(good))).toEqual({ ...good, version: 2, debits: [], commitments: [], rules: {} }));
+    expect(parseBackup(JSON.stringify(good))).toEqual({ ...good, version: 2, debits: [], commitments: [], rules: {}, incomes: [], rate: null }));
   it.each([
     ["not JSON", "hola"],
     ["another app", JSON.stringify({ ...good, app: "x" })],

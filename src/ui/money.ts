@@ -1,6 +1,7 @@
 import type { Category } from "../core/categories";
 import { occurrences, paymentsLeft, perMonth, type Commitment } from "../core/commitments";
 import { fromDay, monthFrom, monthIndex, toDay } from "../core/dates";
+import { expected } from "../core/income";
 import type { Data, Entry } from "../core/ledger";
 import { averages, balanceNow, bestMonth, changes, completeMonths, health, predict, TREND_FROM, AVERAGE_FROM, type MonthTotals } from "../core/trends";
 import { flowChart, miniBars } from "./charts";
@@ -57,7 +58,7 @@ export function homeView(c: Ctx, actions: MoneyActions): Child[] {
 }
 
 /** What came in as one bar: the part already spent, then what is left or was overspent. */
-function keptBar(income: number, spent: number): Node {
+export function keptBar(income: number, spent: number): Node {
   const out = Math.max(0, spent);
   return h("div", { class: "kept-bar", "aria-hidden": true },
     h("i", { "--g": Math.max(1, Math.min(income, out)) }),
@@ -89,15 +90,15 @@ function sourcesSection(m: MonthTotals, actions: MoneyActions): Child {
 }
 
 function confirmSection(c: Ctx, actions: MoneyActions): Child {
-  const names = new Map(c.data.commitments.map((x) => [x.id, x.name]));
+  const names = new Map([...c.data.commitments, ...c.data.incomes].map((x) => [x.id, x.name]));
   const open = c.entries.filter((e) => e.suggested).reverse();
   // One question for each fixed expense: the answer is remembered for the rest.
   const list = open.filter((e, i) => open.findIndex((x) => x.suggested === e.suggested) === i);
   const e = list[0];
   if (!e) return null;
   // One at a time: answering brings up the next.
-  return h("section", { class: "panel" }, h("h2", {}, t.home.isIt(names.get(e.suggested!) ?? "")),
-    h("p", { class: "row" }, h("span", {}, h("span", { class: "name" }, pretty(e.name)), h("span", { class: "muted block" }, day(e.date))), h("span", { class: "amount" }, money(e.amount))),
+  return h("section", { class: "panel" }, h("h2", {}, (e.amount < 0 ? t.home.isItIn : t.home.isIt)(names.get(e.suggested!) ?? "")),
+    h("p", { class: "row" }, h("span", {}, h("span", { class: "name" }, pretty(e.name)), h("span", { class: "muted block" }, day(e.date))), h("span", { class: "amount" }, money(Math.abs(e.amount)))),
     h("div", { class: "answers" }, button(t.home.no, () => actions.confirmLink(e, false)), button(t.home.yes, () => actions.confirmLink(e, true), "primary")),
     list.length > 1 && h("p", { class: "muted" }, t.home.moreToConfirm(list.length - 1)));
 }
@@ -112,6 +113,7 @@ function upcomingSection(c: Ctx, actions: MoneyActions): Child {
       .map((s) => ({ date: s.dueDate!, name: t.home.cardDue(s.card), note: t.home.cardDueNote, amount: s.summary.payToAvoidInterest, about: false })),
   ].sort((a, b) => a.date.localeCompare(b.date));
   const now = balanceNow(c.data);
+  const coming = expected(c.data.incomes, c.data.rate, c.today, until);
   return h("section", {},
     h("div", { class: "title" }, h("h2", {}, t.home.upcoming), items.length > 0 && h("span", { class: "amount" }, money(items.reduce((a, i) => a + i.amount, 0)))),
     items.length
@@ -120,6 +122,7 @@ function upcomingSection(c: Ctx, actions: MoneyActions): Child {
           h("span", { class: "grow" }, h("span", { class: "name" }, i.name), h("span", { class: "muted block" }, i.note)),
           h("span", { class: "amount" }, i.about ? t.next.about(rounded(i.amount)) : money(i.amount)))))
       : h("p", { class: "muted" }, t.home.upcomingNone),
+    coming > 0 && h("p", { class: "row" }, h("span", {}, t.home.toReceive), h("span", { class: "amount" }, `+${rounded(coming)}`)),
     now && h("div", { class: "panel" }, h("p", { class: "row" }, h("span", {}, t.home.balance(fullDate(now.date))), h("span", { class: "amount" }, money(now.balance))),
       now.setAside > 0 && h("p", { class: "muted" }, t.home.setAside(money(now.setAside)))),
     !c.data.commitments.length && button(t.home.addFixed, actions.openFixed, "tonal"));
@@ -176,11 +179,11 @@ function healthSection(c: Ctx): Child {
 function predictionSection(c: Ctx): Child {
   const p = predict(c.data, c.months, nextMonth(c));
   if (!p) return null;
-  const known = p.instalments + p.fixed;
+  const known = p.instalments + p.fixed - p.payback;
   const part = (kind: string, label: string, note: string, amount: string) => h("li", {},
     h("span", { class: `swatch ${kind}` }), h("span", {}, label, h("span", { class: "muted block" }, note)), h("span", { class: "amount" }, amount));
   return section(t.trends.predict(monthName(p.month)), h("div", { class: "panel forecast" },
-    h("p", { class: "figure" }, t.trends.range(rounded(known + p.usual.low), rounded(known + p.usual.high))),
+    h("p", { class: "figure" }, t.trends.range(rounded(Math.max(0, known + p.usual.low)), rounded(known + p.usual.high))),
     h("div", { class: "split", "aria-hidden": true },
       p.instalments > 0 && h("span", { class: "f-known", "--g": p.instalments }),
       p.fixed > 0 && h("span", { class: "f-recurring", "--g": p.fixed }),
@@ -188,7 +191,8 @@ function predictionSection(c: Ctx): Child {
     h("ul", { class: "parts" },
       part("f-known", t.trends.instalments, t.trends.known, money(p.instalments)),
       part("f-recurring", t.trends.fixed, t.trends.known, money(p.fixed)),
-      part("f-usual", t.trends.everyday, t.trends.everydayNote, rounded(p.usual.middle))),
+      part("f-usual", t.trends.everyday, t.trends.everydayNote, rounded(p.usual.middle)),
+      p.payback > 0 && h("li", {}, h("span", { class: "swatch" }), h("span", {}, t.trends.payback, h("span", { class: "muted block" }, t.trends.paybackNote)), h("span", { class: "amount" }, `-${money(p.payback)}`))),
     p.income > 0 && h("p", {}, t.trends.incomeUsual(rounded(p.income))),
     h("p", { class: "muted" }, t.trends.predictNote(p.months)),
     p.oneOffs.length > 0 && h("p", { class: "muted" }, t.trends.oneOffs(p.oneOffs.slice(0, 5).map((e) => `${pretty(e.name)} (${rounded(e.amount)})`).join(", "))),

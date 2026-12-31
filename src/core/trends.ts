@@ -3,6 +3,7 @@ import type { Category } from "./categories";
 import { occurrences, perMonth, type Commitment } from "./commitments";
 import { dateIn, daysIn, fromDay, monthFrom, monthIndex, monthOf, toDay } from "./dates";
 import { EVERYDAY } from "./insights";
+import { received } from "./income";
 import { isDebt, type Data, type Entry } from "./ledger";
 
 export interface Gap { account: string; from: string; to: string }
@@ -138,6 +139,8 @@ export interface Prediction {
   /** Known: card instalments, fixed expenses and loans. */
   instalments: number;
   fixed: number;
+  /** What others will pay back, which lowers spending. */
+  payback: number;
   /** Everything else, from the cheapest to the most expensive recent month. */
   usual: { low: number; middle: number; high: number };
   income: number;
@@ -145,6 +148,16 @@ export interface Prediction {
   /** Fixed expenses never seen in the statements, which may be inside "usual". */
   unseen: Commitment[];
 }
+
+export function latestStatements(data: Data): Data["statements"] {
+  const latest = new Map<string, Data["statements"][number]>();
+  for (const s of data.statements) if (s.periodEnd > (latest.get(s.card)?.periodEnd ?? "")) latest.set(s.card, s);
+  return [...latest.values()];
+}
+
+/** Card instalments already known for a month. */
+export const instalmentsIn = (data: Data, month: string): number =>
+  latestStatements(data).reduce((a, s) => a + (schedule(s).find((x) => x.month === month)?.amount ?? 0), 0);
 
 export function predict(data: Data, months: MonthTotals[], month: string): Prediction | null {
   const used = completeMonths(months).slice(-RECENT);
@@ -164,15 +177,15 @@ export function predict(data: Data, months: MonthTotals[], month: string): Predi
     return total - sum(rare);
   });
 
-  const latest = new Map<string, Data["statements"][number]>();
-  for (const s of data.statements) if (s.periodEnd > (latest.get(s.card)?.periodEnd ?? "")) latest.set(s.card, s);
-  const instalments = [...latest.values()].reduce((a, s) => a + (schedule(s).find((x) => x.month === month)?.amount ?? 0), 0);
+  const instalments = instalmentsIn(data, month);
   const index = monthIndex(month);
+  const payback = data.incomes.filter((i) => i.kind === "payback")
+    .reduce((a, i) => a + (received(i, data.rate).mxn ?? 0) * occurrences(i, dateIn(index, 1), dateIn(index, daysIn(index))).length, 0);
   const due = data.commitments.map((c) => ({ c, times: occurrences(c, dateIn(index, 1), dateIn(index, daysIn(index))).length }))
     .filter((x) => x.times > 0);
   const linked = new Set(used.flatMap((m) => m.entries.flatMap((e) => (e.commitment ? [e.commitment] : []))));
   return {
-    month, months: used.length, instalments, fixed: due.reduce((a, x) => a + x.c.amount * x.times, 0),
+    month, months: used.length, instalments, payback, fixed: due.reduce((a, x) => a + x.c.amount * x.times, 0),
     usual: { low: Math.max(0, Math.min(...usual)), middle: Math.max(0, mean(usual)), high: Math.max(0, ...usual) },
     income: mean(used.map((m) => m.income)),
     oneOffs: oneOffs.sort((a, b) => b.amount - a.amount),

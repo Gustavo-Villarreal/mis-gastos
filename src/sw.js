@@ -1,5 +1,6 @@
 // Keeps a copy of the app's own files so it works without a connection.
 // It never sees statement data and only ever requests files from its own site.
+const RATE = "https://api.frankfurter.dev";
 const CACHE = "mis-gastos-__VERSION__";
 const FILES = __FILES__;
 
@@ -23,6 +24,8 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
+  // The exchange rate the person asked for goes straight to the network.
+  if (request.method === "GET" && new URL(request.url).origin === RATE) return;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) {
     event.respondWith(Response.error());
     return;

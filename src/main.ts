@@ -10,14 +10,17 @@ import { isDebit, parseDebit } from "./core/debit";
 import { buildLedger, type Data, type Entry } from "./core/ledger";
 import { ParseError, parseStatement } from "./core/parse";
 import { PasswordNeeded, readPdf } from "./core/pdf";
-import { bestMonth, monthlyTotals, type MonthTotals } from "./core/trends";
+import type { Income, IncomeKind } from "./core/income";
+import { fetchRate } from "./core/rate";
+import { bestMonth, latestStatements, monthlyTotals, type MonthTotals } from "./core/trends";
 import type { DebitStatement, Row, Statement } from "./core/types";
 import { lock, readLocked, unlock } from "./core/vault";
 import * as store from "./store";
-import { askCategory, askCommitment, askEntry, askNewPassword, askPassword } from "./ui/dialogs";
-import { day, download, fullDate, h, month as monthLabel } from "./ui/dom";
+import { askCategory, askCommitment, askEntry, askIncome, askNewPassword, askPassword, askRate, linkKind } from "./ui/dialogs";
+import { day, download, fullDate, h, month as monthLabel, pesosPerDollar } from "./ui/dom";
 import { t } from "./ui/es";
 import { icon, plainBadge, tabIcon, uiIcon } from "./ui/icons";
+import { incomeView } from "./ui/income";
 import { fixedView, homeView, trendsView, type Ctx } from "./ui/money";
 import { movementsView, plansView, summaryView, type Child, type MovementFilter } from "./ui/views";
 
@@ -27,13 +30,14 @@ type Tab = keyof typeof t.tabs;
 type CardTab = keyof typeof t.cardTabs;
 const TABS: Tab[] = ["home", "trends", "fixed", "card", "movements"];
 
-let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [] };
+let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null };
 let entries: Entry[] = [];
 let months: MonthTotals[] = [];
 let currentId = "";
 let currentMonth = "";
 let tab: Tab = "home";
 let cardTab: CardTab = "summary";
+let planTab: keyof typeof t.planTabs = "out";
 let filter: MovementFilter = { category: "all", query: "" };
 
 const app = document.getElementById("app")!;
@@ -163,14 +167,14 @@ const actions = {
     currentId = id;
     render();
   },
-  openFixed: () => go("fixed"),
+  openFixed: () => { planTab = "out"; go("fixed"); },
   async editEntry(e: Entry) {
     if (e.source === "card") {
       const choice = await askCategory(e.name, e.category);
       if (choice) await change(() => store.saveOverride(e.name, choice));
       return;
     }
-    const answer = await askEntry(e, data.commitments);
+    const answer = await askEntry(e, data.commitments, data.incomes);
     if (!answer) return;
     const { rule, remember } = answer;
     await change(async () => {
@@ -186,13 +190,29 @@ const actions = {
   confirmLink(e: Entry, yes: boolean) {
     const one = `one:${e.id}`;
     void change(() => yes
-      ? store.saveRule(e.key ?? one, { kind: "spend", commitment: e.suggested! })
-      : store.saveRule(one, { kind: e.kind === "other-card" ? "other-card" : "spend" }));
+      ? store.saveRule(e.key ?? one, { kind: linkKind(e.suggested!, data.incomes), commitment: e.suggested! })
+      : store.saveRule(one, { kind: e.amount < 0 ? "deposit" : e.kind === "other-card" ? "other-card" : "spend" }));
   },
   async editCommitment(kind: "expense" | "loan", existing?: Data["commitments"][number]) {
     const answer = await askCommitment(kind, existing, today());
-    if (answer === "remove") await change(() => store.deleteCommitment(existing!.id), t.fixed.removed);
+    if (answer === "remove") await change(() => store.deletePlanned("commitments", existing!.id), t.fixed.removed);
     else if (answer) await change(() => store.saveCommitment(answer), t.fixed.saved);
+  },
+  async editIncome(kind: IncomeKind, existing?: Income) {
+    const plans = latestStatements(data).flatMap((s) => s.plans);
+    const answer = await askIncome(kind, existing, today(), data.rate, plans);
+    if (answer === "remove") await change(() => store.deletePlanned("incomes", existing!.id), t.fixed.removed);
+    else if (answer) await change(() => store.saveIncome(answer), t.fixed.saved);
+  },
+  async updateRate() {
+    say(t.incomes.updating, true);
+    const rate = await fetchRate();
+    if (rate) await change(() => store.saveRate(rate), t.incomes.updated(pesosPerDollar(rate.value)));
+    else say(t.incomes.rateFailed, true);
+  },
+  async typeRate() {
+    const rate = await askRate(data.rate, today());
+    if (rate) await change(() => store.saveRate(rate), t.incomes.updated(pesosPerDollar(rate.value)));
   },
 };
 
@@ -300,8 +320,9 @@ function cardView(st: Statement | undefined): Child[] {
     : summaryView(st, data.statements, data.overrides, actions);
 }
 
-const cardTabs = () => h("div", { class: "segments" }, ...(Object.keys(t.cardTabs) as CardTab[]).map((x) =>
-  h("button", { type: "button", "aria-current": x === cardTab ? "true" : undefined, onclick: () => { clearFilter(); goCard(x); } }, t.cardTabs[x])));
+const segments = <T extends string>(names: Record<T, string>, current: T, open: (x: T) => void) =>
+  h("div", { class: "segments" }, ...(Object.keys(names) as T[]).map((x) =>
+    h("button", { type: "button", "aria-current": x === current ? "true" : undefined, onclick: () => open(x) }, names[x])));
 
 /** Move one step with the arrows, or jump with the list. Options go from newest to oldest. */
 function stepper(kind: "month" | "period", options: [string, string][], current: string, pick: (v: string) => void): Node {
@@ -325,7 +346,7 @@ function stepper(kind: "month" | "period", options: [string, string][], current:
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function render(): void {
-  const any = data.statements.length + data.debits.length + data.commitments.length > 0;
+  const any = data.statements.length + data.debits.length + data.commitments.length + data.incomes.length > 0;
   if (!any && tab !== "settings" && tab !== "fixed") {
     app.replaceChildren(h("main", { class: "start" }, ...emptyView(), button(t.tabs.settings, () => go("settings"), "quiet")), status);
     return;
@@ -338,7 +359,8 @@ function render(): void {
   // With a month or period to choose, the bottom bar already says where we are.
   const header = h("header", {}, h("div", { class: "bar" }, h("h1", { class: chooser ? "unseen" : undefined }, tab === "home" ? t.title : t.tabs[tab]), chooser,
     h("button", { type: "button", class: "round gear", "aria-label": t.tabs.settings, "aria-current": tab === "settings" ? "page" : undefined, onclick: () => go("settings") }, icon(tabIcon.settings))),
-    tab === "card" && data.statements.length > 0 && cardTabs());
+    tab === "card" && data.statements.length > 0 && segments(t.cardTabs, cardTab, (x) => { clearFilter(); goCard(x); }),
+    tab === "fixed" && segments(t.planTabs, planTab, (x) => { planTab = x; go("fixed"); }));
   const ctx: Ctx = { data, entries, months, month: currentMonth, today: today() };
   const needsData = !months.length && ["home", "trends", "movements"].includes(tab);
   const content: Child[] =
@@ -346,7 +368,7 @@ function render(): void {
     : tab === "settings" ? settingsView()
     : tab === "home" ? homeView(ctx, actions)
     : tab === "trends" ? trendsView(ctx)
-    : tab === "fixed" ? fixedView(ctx, actions)
+    : tab === "fixed" ? (planTab === "in" ? incomeView(ctx, actions) : fixedView(ctx, actions))
     : tab === "card" ? cardView(data.statements.find((s) => s.id === currentId))
     // The debit account already shows the payment to the card.
     : movementsView((months.find((m) => m.month === currentMonth)?.entries ?? []).filter((e) => e.kind !== "payment" || !data.debits.length), filter, actions);

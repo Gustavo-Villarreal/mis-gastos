@@ -4,11 +4,12 @@ import { join, relative } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
-// The page may load its own files and nothing else. connect-src 'none' stops
-// it from making any request with fetch, XHR, WebSocket or beacons.
+// The page may load its own files and nothing else. connect-src stops every
+// fetch, XHR, WebSocket or beacon except to the exchange rate service, which is
+// asked only when the person taps the button (see src/core/rate.ts).
 const CSP = [
   "default-src 'none'", "script-src 'self'", "worker-src 'self'", "style-src 'self'",
-  "font-src 'self'", "img-src 'self'", "manifest-src 'self'", "connect-src 'none'",
+  "font-src 'self'", "img-src 'self'", "manifest-src 'self'", "connect-src https://api.frankfurter.dev",
   "base-uri 'none'", "form-action 'none'",
 ].join("; ");
 

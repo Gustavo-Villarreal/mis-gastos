@@ -1,6 +1,6 @@
 # Mis gastos
 
-An offline web app that reads BBVA México credit card and debit account statements (PDF) on your phone and shows where the money went. Statements are never uploaded: the page is blocked from making network requests. Only dates, merchants, transfer concepts, amounts, balances and instalments are saved, in the browser. Names and account numbers are not: an account is recognised by a short code that many numbers share.
+An offline web app that reads BBVA México credit card and debit account statements (PDF) on your phone and shows where the money went. Statements are never uploaded: the page is blocked from contacting any address except a public exchange rate service (frankfurter.dev), asked for the USD/MXN rate only when you tap the button. Only dates, merchants, transfer concepts, amounts, balances and instalments are saved, in the browser. Names and account numbers are not: an account is recognised by a short code that many numbers share.
 
 - Calendar months combine every account. Paying a card whose statements were added is a transfer, not spending.
 - Averages need two complete months; trends and predictions need three. A month is complete when statements cover all its days in every account.

@@ -27,6 +27,11 @@ export function svg(tag: string, props: Record<string, string | number>, ...chil
 const currency = new Intl.NumberFormat(t.locale, { style: "currency", currency: "MXN" });
 export const money = (cents: number): string => currency.format(cents / 100);
 
+const dollars = new Intl.NumberFormat(t.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Always says USD, so it is never mistaken for pesos. */
+export const usd = (cents: number): string => `USD ${dollars.format(cents / 100)}`;
+export const pesosPerDollar = (value: number): string => `$${value.toFixed(2)}`;
+
 /** The one big figure of a screen: smaller cents make the pesos quicker to read. */
 export function bigMoney(cents: number): HTMLElement {
   const [pesos, rest] = money(cents).split(".");
