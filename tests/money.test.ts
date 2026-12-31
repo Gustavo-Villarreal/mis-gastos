@@ -14,7 +14,7 @@ import { fakeRows } from "./fixture";
 
 const debit = parseDebit(fakeDebit());
 const card = parseStatement(fakeRows());
-const empty: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null };
+const empty: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [] };
 const rent: Commitment = {
   id: "rent", kind: "expense", name: "Renta", amount: 500000, approximate: false, category: "housing", every: "month",
   next: "2025-01-05", end: null, via: "debit",

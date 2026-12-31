@@ -10,13 +10,15 @@ import { isDebit, parseDebit } from "./core/debit";
 import { buildLedger, type Data, type Entry } from "./core/ledger";
 import { ParseError, parseStatement } from "./core/parse";
 import { PasswordNeeded, readPdf } from "./core/pdf";
+import { recent, starterLimits, suggestLimits } from "./core/advice";
 import type { Income, IncomeKind } from "./core/income";
 import { fetchRate } from "./core/rate";
 import { bestMonth, latestStatements, monthlyTotals, type MonthTotals } from "./core/trends";
 import type { DebitStatement, Row, Statement } from "./core/types";
 import { lock, readLocked, unlock } from "./core/vault";
 import * as store from "./store";
-import { askCategory, askCommitment, askEntry, askIncome, askNewPassword, askPassword, askRate, linkKind } from "./ui/dialogs";
+import { adviceView, budgetView } from "./ui/advice";
+import { askBudget, askCategory, askCommitment, askEntry, askIncome, askNewPassword, askPassword, askRate, linkKind } from "./ui/dialogs";
 import { day, download, fullDate, h, month as monthLabel, pesosPerDollar } from "./ui/dom";
 import { t } from "./ui/es";
 import { icon, plainBadge, tabIcon, uiIcon } from "./ui/icons";
@@ -30,13 +32,14 @@ type Tab = keyof typeof t.tabs;
 type CardTab = keyof typeof t.cardTabs;
 const TABS: Tab[] = ["home", "trends", "fixed", "card", "movements"];
 
-let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null };
+let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [] };
 let entries: Entry[] = [];
 let months: MonthTotals[] = [];
 let currentId = "";
 let currentMonth = "";
 let tab: Tab = "home";
 let cardTab: CardTab = "summary";
+let trendTab: keyof typeof t.trendTabs = "view";
 let planTab: keyof typeof t.planTabs = "out";
 let filter: MovementFilter = { category: "all", query: "" };
 
@@ -204,6 +207,25 @@ const actions = {
     if (answer === "remove") await change(() => store.deletePlanned("incomes", existing!.id), t.fixed.removed);
     else if (answer) await change(() => store.saveIncome(answer), t.fixed.saved);
   },
+  openTips: () => { trendTab = "tips"; go("trends"); },
+  openCategoryIn(category: Category, m: string) {
+    currentMonth = m;
+    filter = { category, query: "" };
+    go("movements");
+  },
+  async editBudget(category: Category | null, suggested?: number) {
+    const answer = await askBudget(category, data.budgets, suggested, suggestLimits(months));
+    if (!answer) return;
+    const { [answer.category]: _, ...rest } = data.budgets;
+    await change(() => store.saveBudgets(answer.limit === null ? rest : { ...rest, [answer.category]: { limit: answer.limit, since: data.budgets[answer.category]?.since ?? thisMonth() } }), answer.limit === null ? t.budget.removed : t.saved);
+  },
+  useSuggested: () => void change(() => store.saveBudgets(Object.fromEntries(starterLimits(months).map((s) => [s.category, { limit: s.limit, since: thisMonth() }])))),
+  hideTip(id: string) {
+    // Tips belong to a month: ids from earlier ones are no longer needed.
+    const now = recent(months).at(-1)?.month ?? "";
+    void change(() => store.saveHidden([...data.hidden.filter((x) => x.startsWith(now)), id]), "");
+  },
+  showHidden: () => void change(() => store.saveHidden([]), ""),
   async updateRate() {
     say(t.incomes.updating, true);
     const rate = await fetchRate();
@@ -311,6 +333,7 @@ function emptyView(): Node[] {
     button(t.importPdf, startImport, "primary")];
 }
 
+const thisMonth = () => today().slice(0, 7);
 const clearFilter = () => { filter = { category: "all", query: "" }; };
 
 function cardView(st: Statement | undefined): Child[] {
@@ -351,6 +374,7 @@ function render(): void {
     app.replaceChildren(h("main", { class: "start" }, ...emptyView(), button(t.tabs.settings, () => go("settings"), "quiet")), status);
     return;
   }
+  const needsData = !months.length && ["home", "trends", "movements"].includes(tab);
   const byMonth = tab === "home" || tab === "movements";
   const chooser = byMonth && months.length
     ? stepper("month", [...months].reverse().map((m) => [m.month, upper(monthLabel(m.month))]), currentMonth, (v) => { currentMonth = v; })
@@ -360,14 +384,14 @@ function render(): void {
   const header = h("header", {}, h("div", { class: "bar" }, h("h1", { class: chooser ? "unseen" : undefined }, tab === "home" ? t.title : t.tabs[tab]), chooser,
     h("button", { type: "button", class: "round gear", "aria-label": t.tabs.settings, "aria-current": tab === "settings" ? "page" : undefined, onclick: () => go("settings") }, icon(tabIcon.settings))),
     tab === "card" && data.statements.length > 0 && segments(t.cardTabs, cardTab, (x) => { clearFilter(); goCard(x); }),
+    tab === "trends" && !needsData && segments(t.trendTabs, trendTab, (x) => { trendTab = x; go("trends"); }),
     tab === "fixed" && segments(t.planTabs, planTab, (x) => { planTab = x; go("fixed"); }));
   const ctx: Ctx = { data, entries, months, month: currentMonth, today: today() };
-  const needsData = !months.length && ["home", "trends", "movements"].includes(tab);
   const content: Child[] =
     needsData ? [h("p", {}, t.empty.body), button(t.importPdf, startImport, "primary")]
     : tab === "settings" ? settingsView()
     : tab === "home" ? homeView(ctx, actions)
-    : tab === "trends" ? trendsView(ctx)
+    : tab === "trends" ? (trendTab === "tips" ? adviceView(ctx, actions) : trendTab === "budget" ? budgetView(ctx, actions) : trendsView(ctx))
     : tab === "fixed" ? (planTab === "in" ? incomeView(ctx, actions) : fixedView(ctx, actions))
     : tab === "card" ? cardView(data.statements.find((s) => s.id === currentId))
     // The debit account already shows the payment to the card.

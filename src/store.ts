@@ -57,12 +57,13 @@ export async function loadAll(): Promise<Data> {
   };
   const [statements, debits, commitments, incomes, overrides, rules, settings] = await Promise.all([
     all<Statement>("statements"), all<DebitStatement>("debits"), all<Commitment>("commitments"), all<Income>("incomes"),
-    record<Category>("overrides"), record<Rule>("rules"), record<Rate>("settings"),
+    record<Category>("overrides"), record<Rule>("rules"), record<unknown>("settings"),
   ]);
   statements.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   debits.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   // Statements read by an older version benefit from newer rules too.
-  return { statements: statements.map(settle), debits: withoutCopies(debits), commitments, incomes, overrides, rules, rate: settings.rate ?? null };
+  return { statements: statements.map(settle), debits: withoutCopies(debits), commitments, incomes, overrides, rules, rate: (settings.rate as Rate | undefined) ?? null,
+    budgets: (settings.budgets as Data["budgets"] | undefined) ?? {}, hidden: (settings.hidden as string[] | undefined) ?? [] };
 }
 
 const put = (name: Store) => (value: unknown, key?: string) => write([name], (tx) => void tx.objectStore(name).put(value, key));
@@ -78,6 +79,8 @@ export const deleteRule = remove("rules");
 export const saveCommitment = (c: Commitment) => put("commitments")(c);
 export const saveIncome = (i: Income) => put("incomes")(i);
 export const saveRate = (r: Rate) => put("settings")(r, "rate");
+export const saveBudgets = (b: Data["budgets"]) => put("settings")(b, "budgets");
+export const saveHidden = (ids: string[]) => put("settings")(ids, "hidden");
 
 /** Remove a fixed expense or expected income and everything that pointed to it. */
 export async function deletePlanned(from: "commitments" | "incomes", id: string): Promise<void> {
@@ -141,6 +144,10 @@ const isIncome = (v: unknown): v is Income =>
 
 const isRate = (v: unknown): v is Rate => isObject(v) && isRateValue(v.value) && isDate(v.date) && isOneOf(["auto", "manual"], v.source);
 
+const isBudgets = (v: unknown): v is Data["budgets"] =>
+  isObject(v) && Object.entries(v).every(([c, b]) => isOneOf(CATEGORIES, c) && isObject(b) && numbers(b, ["limit"]) && (b.limit as number) > 0 &&
+    typeof b.since === "string" && /^\d{4}-\d{2}$/.test(b.since));
+
 const isRule = (v: unknown): v is Rule =>
   isObject(v) && isOneOf(RULE_KINDS, v.kind) && (v.category === undefined || isOneOf(CATEGORIES, v.category)) &&
   (v.commitment === undefined || typeof v.commitment === "string");
@@ -158,17 +165,20 @@ export function parseBackup(text: string): Backup | null {
   if (!isObject(data.overrides)) return null;
   if (!Object.values(data.overrides).every((c) => (CATEGORIES as readonly unknown[]).includes(c))) return null;
   // Backups made before debit accounts existed do not have these.
-  const { debits = [], commitments = [], rules = {}, incomes = [], rate = null } = data;
+  const { debits = [], commitments = [], rules = {}, incomes = [], rate = null, budgets = {}, hidden = [] } = data;
   if (!Array.isArray(debits) || !debits.every(isDebitStatement)) return null;
   if (!Array.isArray(commitments) || !commitments.every(isCommitment)) return null;
   if (!Array.isArray(incomes) || !incomes.every(isIncome) || (rate !== null && !isRate(rate))) return null;
+  if (!isBudgets(budgets) || !Array.isArray(hidden) || !hidden.every((x) => typeof x === "string")) return null;
   if (!isObject(rules) || !Object.values(rules).every(isRule)) return null;
-  return { app: NAME, version: 2, statements: data.statements, overrides: data.overrides as Data["overrides"], debits, commitments, incomes, rate, rules: rules as Data["rules"] };
+  return { app: NAME, version: 2, statements: data.statements, overrides: data.overrides as Data["overrides"], debits, commitments, incomes, rate, budgets, hidden, rules: rules as Data["rules"] };
 }
 
 export const restoreBackup = (b: Backup) =>
   write([...STORES], (tx) => {
     for (const name of ["statements", "debits", "commitments", "incomes"] as const) for (const v of b[name]) tx.objectStore(name).put(v);
     if (b.rate) tx.objectStore("settings").put(b.rate, "rate");
+    tx.objectStore("settings").put(b.budgets, "budgets");
+    tx.objectStore("settings").put(b.hidden, "hidden");
     for (const name of ["overrides", "rules"] as const) for (const [k, v] of Object.entries(b[name])) tx.objectStore(name).put(v, k);
   });

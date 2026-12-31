@@ -7,12 +7,13 @@ import { averages, balanceNow, bestMonth, changes, completeMonths, health, predi
 import { flowChart, miniBars } from "./charts";
 import { bigMoney, day, dayNumber, fullDate, h, money, month, monthTick, pretty, rounded } from "./dom";
 import { t } from "./es";
+import { topTip, type AdviceActions } from "./advice";
 import { categoryBadge, flowIcon, icon, plainBadge, uiIcon } from "./icons";
 import { groupList, mismatchNotice, section, type Child } from "./views";
 
 export interface Ctx { data: Data; entries: Entry[]; months: MonthTotals[]; month: string; today: string }
 
-export interface MoneyActions {
+export interface MoneyActions extends AdviceActions {
   openCategory(category: Category): void;
   confirmLink(entry: Entry, yes: boolean): void;
   editCommitment(kind: Commitment["kind"], existing?: Commitment): void;
@@ -52,6 +53,7 @@ export function homeView(c: Ctx, actions: MoneyActions): Child[] {
       m.cardPayments > 0 && h("p", { class: "muted" }, t.home.cardPaid(money(m.cardPayments))),
       !c.data.debits.length && h("p", { class: "muted" }, t.home.noDebit),
       !c.data.statements.length && h("p", { class: "muted" }, t.home.noCard)),
+    topTip(c, actions),
     upcomingSection(c, actions),
     sourcesSection(m, actions),
   ];

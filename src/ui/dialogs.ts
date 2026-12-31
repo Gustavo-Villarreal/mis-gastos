@@ -3,10 +3,11 @@ import { endAfter, EVERY, paymentsLeft, VIA, type Commitment, type Every, type V
 import { remaining, isDeferred, isLoan } from "../core/analyze";
 import { CURRENCIES, received, type Currency, type Income, type IncomeKind, type Rate } from "../core/income";
 import { guessCategory, merchantName } from "../core/categories";
+import { FLEXIBLE, type Suggestion } from "../core/advice";
 import type { Plan } from "../core/types";
-import type { Entry, Rule, RuleKind } from "../core/ledger";
+import type { Budgets, Entry, Rule, RuleKind } from "../core/ledger";
 import { MIN_PASSWORD } from "../core/vault";
-import { h, money, pretty, usd } from "./dom";
+import { h, money, pretty, rounded, usd } from "./dom";
 import { t } from "./es";
 
 /** Show a dialog and resolve with the result, or null if it was dismissed. */
@@ -206,5 +207,31 @@ export function askIncome(kind: IncomeKind, old: Income | undefined, today: stri
       payback ? field("left", s.left, left) : field("end", s.end, end),
       payback && field("category", s.category, category),
       buttons(cancel, t.fixed.save, ...(old ? [remove] : [])))];
+  });
+}
+
+export interface BudgetAnswer { category: Category; limit: number | null }
+
+/** Resolves with the new limit, or a null limit to remove it. */
+export function askBudget(category: Category | null, current: Budgets, start: number | undefined, suggestions: Suggestion[]): Promise<BudgetAnswer | null> {
+  const s = t.budget;
+  return ask<BudgetAnswer>((finish, cancel) => {
+    const free = FLEXIBLE.filter((c) => !current[c]);
+    const select = choice(category ? [category] : free, t.categories, category ?? free[0]!);
+    const old = category ? current[category]?.limit : undefined;
+    const value = start ?? old;
+    const amount = h("input", { type: "number", inputmode: "decimal", required: true, min: 1, max: 9999999, step: "0.01", value: value ? String(Math.round(value) / 100) : "" });
+    const hint = h("p", { class: "muted" });
+    const show = () => {
+      const found = suggestions.find((x) => x.category === select.value);
+      hint.textContent = found ? s.hint(rounded(found.average), rounded(found.limit)) : "";
+    };
+    select.addEventListener("change", show);
+    show();
+    const remove = h("button", { type: "button", class: "danger first", onclick: () => finish({ category: category!, limit: null }) }, t.fixed.remove);
+    return [form(() => finish({ category: select.value as Category, limit: cents(amount) }),
+      h("h2", {}, category ? `${s.title}: ${t.categories[category]}` : s.title),
+      !category && field("category", s.category, select), field("amount", s.amount, amount), hint,
+      buttons(cancel, t.fixed.save, ...(old !== undefined ? [remove] : [])))];
   });
 }

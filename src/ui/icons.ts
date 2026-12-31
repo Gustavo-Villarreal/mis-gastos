@@ -1,7 +1,7 @@
 import {
   Banknote, CalendarClock, Car, ChevronLeft, ChevronRight, CircleQuestionMark, createElement, CreditCard, Fuel,
   Gamepad2, GraduationCap, HeartPulse, House, KeyRound, Landmark, List, ArrowDownLeft, ArrowLeftRight, Percent, Plane, Receipt, Repeat, Settings, TrendingUp, Users, WalletCards, Shapes, ShoppingBag,
-  Plus, Search, ShoppingCart, Sofa, Utensils, Zap, type IconNode,
+  Coins, PiggyBank, Plus, Search, TriangleAlert, ShoppingCart, Sofa, Utensils, Zap, type IconNode,
 } from "lucide";
 import type { Category } from "../core/categories";
 import { GROUPS, type GroupKey } from "../core/insights";
@@ -20,6 +20,7 @@ export const categoryIcon: Record<Category, IconNode> = {
 export const tabIcon = { home: House, trends: TrendingUp, fixed: Repeat, card: CreditCard, movements: List, settings: Settings };
 export const flowIcon = { income: ArrowDownLeft, moved: ArrowLeftRight };
 export const uiIcon = { back: ChevronLeft, forward: ChevronRight, search: Search, add: Plus, card: CreditCard, account: Landmark };
+export const tipIcon = { warn: TriangleAlert, small: Coins, buffer: PiggyBank };
 const groupIcon: Record<GroupKey, IconNode> = {
   food: Utensils, travel: Car, leisure: ShoppingBag, home: House, care: HeartPulse, debt: Landmark, rest: Shapes,
 };

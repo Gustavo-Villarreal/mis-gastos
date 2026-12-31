@@ -11,6 +11,10 @@ export type RuleKind = (typeof RULE_KINDS)[number];
 /** What the person said about a movement, or about every movement with the same account. */
 export interface Rule { kind: RuleKind; category?: Category; commitment?: string }
 
+/** A monthly limit in cents, and the month it was set: earlier months are not judged by it. */
+export interface Budget { limit: number; since: string }
+export type Budgets = Partial<Record<Category, Budget>>;
+
 export interface Data {
   statements: Statement[];
   debits: DebitStatement[];
@@ -19,6 +23,9 @@ export interface Data {
   commitments: Commitment[];
   incomes: Income[];
   rate: Rate | null;
+  budgets: Budgets;
+  /** Tips the person closed. */
+  hidden: string[];
 }
 
 export type EntryKind = RuleKind | "loan" | "fee" | "instalment" | "deferred" | "payment" | "full-price";
