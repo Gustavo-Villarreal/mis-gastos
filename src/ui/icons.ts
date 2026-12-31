@@ -1,9 +1,10 @@
 import {
-  Banknote, CalendarClock, CalendarDays, Car, CircleQuestionMark, createElement, CreditCard, Fuel,
+  Banknote, CalendarClock, Car, ChevronLeft, ChevronRight, CircleQuestionMark, createElement, CreditCard, Fuel,
   Gamepad2, GraduationCap, HeartPulse, House, KeyRound, Landmark, List, ArrowDownLeft, ArrowLeftRight, Percent, Plane, Receipt, Repeat, Settings, TrendingUp, Users, WalletCards, Shapes, ShoppingBag,
-  ShoppingCart, Sofa, Store, Trophy, Utensils, Zap, type IconNode,
+  Plus, Search, ShoppingCart, Sofa, Utensils, Zap, type IconNode,
 } from "lucide";
 import type { Category } from "../core/categories";
+import { GROUPS, type GroupKey } from "../core/insights";
 
 /** Icons are decoration beside a text label, so screen readers skip them. */
 export const icon = (node: IconNode): SVGElement =>
@@ -18,4 +19,21 @@ export const categoryIcon: Record<Category, IconNode> = {
 
 export const tabIcon = { home: House, trends: TrendingUp, fixed: Repeat, card: CreditCard, movements: List, settings: Settings };
 export const flowIcon = { income: ArrowDownLeft, moved: ArrowLeftRight };
-export const statIcon = { day: CalendarDays, biggest: Trophy, visited: Store, credit: CreditCard, fees: Percent, weekday: CalendarClock };
+export const uiIcon = { back: ChevronLeft, forward: ChevronRight, search: Search, add: Plus, card: CreditCard, account: Landmark };
+const groupIcon: Record<GroupKey, IconNode> = {
+  food: Utensils, travel: Car, leisure: ShoppingBag, home: House, care: HeartPulse, debt: Landmark, rest: Shapes,
+};
+
+/** An icon on the colour of its group, the same on every screen. */
+function badge(node: IconNode, group: string): HTMLElement {
+  const el = document.createElement("span");
+  el.className = `badge ${group}`;
+  el.append(icon(node));
+  return el;
+}
+export const plainBadge = (node: IconNode) => badge(node, "");
+export const groupBadge = (g: GroupKey) => badge(groupIcon[g], `g-${g}`);
+export function categoryBadge(c: Category): HTMLElement {
+  const group = (Object.keys(GROUPS) as GroupKey[]).find((g) => (GROUPS[g] as Category[]).includes(c)) ?? "rest";
+  return badge(categoryIcon[c], `g-${group}`);
+}

@@ -1,18 +1,11 @@
 import type { MonthDue } from "../core/analyze";
-import type { DayPoint, GroupTotal } from "../core/insights";
+import type { DayPoint } from "../core/insights";
 import type { MonthTotals } from "../core/trends";
 import type { Plan } from "../core/types";
-import { compact, day, h, money, month, monthTick, svg } from "./dom";
+import { compact, day, h, money, month, monthTick, pretty, svg } from "./dom";
 import { t } from "./es";
 
-/** The total split into groups. The list under it carries names and amounts. */
-export function splitBar(groups: GroupTotal[]): Node {
-  const shown = groups.filter((g) => g.amount > 0);
-  return h("div", { class: "split", "aria-hidden": true },
-    ...shown.map((g) => h("span", { class: `g-${g.key}`, "--g": g.amount })));
-}
-
-const W = 340, H = 170, LEFT = 38, TOP = 10, BOTTOM = 22;
+const W = 340, H = 180, LEFT = 40, TOP = 10, BOTTOM = 22;
 
 /** Running total of purchases, with the previous period behind it. */
 export function dayChart(points: DayPoint[], before: DayPoint[] | null): Node {
@@ -45,7 +38,7 @@ export function dayChart(points: DayPoint[], before: DayPoint[] | null): Node {
     for (const [k, v] of [["x1", x(i)], ["x2", x(i)]] as const) guide.setAttribute(k, String(v));
     dot.setAttribute("cx", String(x(i)));
     dot.setAttribute("cy", String(y(p.running)));
-    const detail = p.amount === 0 ? t.dayNothing : t.dayDetail(money(p.amount), p.biggest?.merchant ?? "");
+    const detail = p.amount === 0 ? t.dayNothing : t.dayDetail(money(p.amount), pretty(p.biggest?.merchant ?? ""));
     slider.setAttribute("aria-valuetext", `${day(p.date)}. ${detail} ${t.dayRunning(money(p.running))}`);
     readout.replaceChildren(
       h("strong", {}, `${day(p.date)}: ${detail}`),
@@ -56,7 +49,7 @@ export function dayChart(points: DayPoint[], before: DayPoint[] | null): Node {
   slider.value = String(peak);
   slider.addEventListener("input", () => show(Number(slider.value)));
   show(peak);
-  return h("figure", { class: "card" },
+  return h("figure", {},
     before && h("div", { class: "legend" }, h("span", { class: "key" }, t.thisPeriod), h("span", { class: "key before" }, t.previousPeriod)),
     h("div", { class: "plot" }, plot, slider),
     readout);
@@ -70,7 +63,7 @@ function niceMax(value: number): number {
 /** One column per imported statement; tapping one opens it. */
 export function historyChart(items: { id: string; month: string; total: number }[], current: string, onPick: (id: string) => void): Node {
   const max = Math.max(1, ...items.map((i) => i.total));
-  return h("figure", { class: "card" },
+  return h("figure", {},
     h("div", { class: "stairs history" }, ...items.map((i) =>
       h("button", { type: "button", class: "stair", "aria-pressed": i.id === current, "aria-label": `${month(i.month)}: ${money(i.total)}`, onclick: () => onPick(i.id) },
         h("span", { class: "cap" }, compact(i.total)),
@@ -101,8 +94,8 @@ export function staircase(all: MonthDue[], planName: (p: Plan) => string): Node 
       h("span", { class: "stair-tick" }, months.length > 12 && i % 2 ? "" : monthTick(m.month))));
   });
   select(months[0]!, 0);
-  return h("figure", { class: "card" },
-    h("div", { class: "legend" }, h("span", { class: "key" }, t.continues), h("span", { class: "key ends" }, t.endsThen)),
+  return h("figure", {},
+    h("div", { class: "legend" }, h("span", { class: "key" }, t.continues), h("span", { class: "key ends-key" }, t.endsThen)),
     h("div", { class: "stairs" }, ...buttons),
     detail);
 }
@@ -129,7 +122,7 @@ export function flowChart(all: MonthTotals[], open: string): Node {
     detail.replaceChildren(h("strong", {}, month(m.month)), h("span", {}, describe(m)), m.gaps.length ? h("span", { class: "muted" }, t.trends.partial) : "");
   };
   select(Math.max(0, months.findIndex((m) => m.month === open)));
-  return h("figure", { class: "card" },
+  return h("figure", {},
     h("div", { class: "legend" }, h("span", { class: "key before" }, t.trends.income), h("span", { class: "key" }, t.trends.spent)),
     h("div", { class: "stairs" }, ...buttons), detail);
 }

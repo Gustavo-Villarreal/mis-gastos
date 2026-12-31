@@ -2,7 +2,7 @@ import { CHOOSABLE, type Category } from "../core/categories";
 import { endAfter, EVERY, paymentsLeft, VIA, type Commitment, type Every, type Via } from "../core/commitments";
 import type { Entry, Rule, RuleKind } from "../core/ledger";
 import { MIN_PASSWORD } from "../core/vault";
-import { h, money } from "./dom";
+import { h, money, pretty } from "./dom";
 import { t } from "./es";
 
 /** Show a dialog and resolve with the result, or null if it was dismissed. */
@@ -49,8 +49,8 @@ export function askNewPassword(): Promise<string | null> {
 export function askCategory(name: string, current: Category): Promise<Category | null> {
   return ask<Category>((finish, cancel) => {
     const select = choice(CHOOSABLE, t.categories, current);
-    return [form(() => finish(select.value as Category), h("h2", {}, t.changeCategory), field("category", name, select),
-      h("p", { class: "muted" }, t.appliesTo(name)), buttons(cancel, t.save))];
+    return [form(() => finish(select.value as Category), h("h2", {}, t.changeCategory), field("category", pretty(name), select),
+      h("p", { class: "muted" }, t.appliesTo(pretty(name))), buttons(cancel, t.save))];
   });
 }
 
@@ -77,7 +77,7 @@ export function askEntry(e: Entry, commitments: Commitment[]): Promise<EntryAnsw
       return what.value === "spend" && chosen !== "uncategorised" ? { kind: "spend", category: chosen } : { kind: what.value as RuleKind };
     };
     return [form(() => finish({ rule: answer(), remember: e.key !== null && remember.checked }),
-      h("h2", {}, t.edit.title), h("p", { class: "row" }, h("span", { class: "name" }, e.name), h("span", { class: "amount" }, money(Math.abs(e.amount)))),
+      h("h2", {}, t.edit.title), h("p", { class: "row" }, h("span", { class: "name" }, pretty(e.name)), h("span", { class: "amount" }, money(Math.abs(e.amount)))),
       field("what", t.edit.what, what), categoryField, e.key !== null && check(label, remember), buttons(cancel, t.edit.save))];
   });
 }

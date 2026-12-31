@@ -27,6 +27,26 @@ export function svg(tag: string, props: Record<string, string | number>, ...chil
 const currency = new Intl.NumberFormat(t.locale, { style: "currency", currency: "MXN" });
 export const money = (cents: number): string => currency.format(cents / 100);
 
+/** The one big figure of a screen: smaller cents make the pesos quicker to read. */
+export function bigMoney(cents: number): HTMLElement {
+  const [pesos, rest] = money(cents).split(".");
+  return h("p", { class: "total" }, pesos!, rest !== undefined && h("span", { class: "cents" }, `.${rest}`));
+}
+
+const INITIALS = new Set(["ADO", "ATT", "BBVA", "CFE", "HEB", "IMSS", "SAT", "TDC", "USA"]);
+const SMALL = new Set(["DE", "DEL", "EL", "LA", "LAS", "LOS", "Y", "EN"]);
+/** Bank names arrive in capitals. Only what is shown changes; the stored name stays. */
+export function pretty(name: string): string {
+  if (name !== name.toUpperCase()) return name;
+  return name.replace(/\p{L}+/gu, (word, at: number) => {
+    // The end of an address, as in "NETFLIX.COM".
+    if (at > 0 && name[at - 1] === "." && word.length <= 3) return word.toLowerCase();
+    if (at > 0 && SMALL.has(word)) return word.toLowerCase();
+    if (INITIALS.has(word) || !/[AEIOUÁÉÍÓÚ]/.test(word)) return word;
+    return word.charAt(0) + word.slice(1).toLowerCase();
+  });
+}
+
 const whole = new Intl.NumberFormat(t.locale, { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 /** For estimates: false precision would suggest more certainty than there is. */
 export const rounded = (cents: number): string => whole.format(Math.round(cents / 10_000) * 100);
@@ -50,6 +70,7 @@ export const longDay = (iso: string) => upperFirst(LONG_DAY.format(utc(iso)));
 export const weekdayName = (n: number) => upperFirst(WEEKDAY.format(new Date(Date.UTC(1970, 0, 4 + n))));
 export const day = (iso: string) => DAY.format(utc(iso));
 export const fullDate = (iso: string) => FULL.format(utc(iso));
+export const dayNumber = (iso: string) => String(Number(iso.slice(8)));
 export const month = (iso: string) => MONTH.format(utc(iso));
 export const monthTick = (iso: string) => TICK.format(utc(iso)).replace(".", "").slice(0, 3);
 

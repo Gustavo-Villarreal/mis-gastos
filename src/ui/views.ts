@@ -3,10 +3,10 @@ import { CATEGORIES, merchantName, type Category } from "../core/categories";
 import type { Entry } from "../core/ledger";
 import { dailyPurchases, forecast, groupTotals, previousStatement, quickStats } from "../core/insights";
 import type { Mismatch, Plan, Statement } from "../core/types";
-import { dayChart, historyChart, splitBar, staircase } from "./charts";
-import { day, fullDate, h, longDay, money, month, rounded, shortMonth, weekdayName } from "./dom";
+import { dayChart, historyChart, staircase } from "./charts";
+import { bigMoney, day, fullDate, h, longDay, money, month, pretty, rounded, shortMonth, weekdayName } from "./dom";
 import { t } from "./es";
-import { categoryIcon, flowIcon, icon, statIcon } from "./icons";
+import { categoryBadge, categoryIcon, flowIcon, groupBadge, icon, plainBadge, uiIcon } from "./icons";
 
 export type Child = Node | string | null | false;
 
@@ -20,7 +20,7 @@ export interface Actions {
 }
 
 export const section = (title: string, ...children: Child[]) => h("section", {}, h("h2", {}, title), ...children);
-const planName = (p: Plan): string => (isDeferred(p) ? t.categories.deferred : merchantName(p.description));
+const planName = (p: Plan): string => (isDeferred(p) ? t.categories.deferred : pretty(merchantName(p.description)));
 
 // ------------------------------------------------------------------ summary
 
@@ -51,29 +51,34 @@ export function groupList(d: Pick<Digest, "categories">, total: number, openCate
   const sorted = [...groups].sort((a, b) => Number(a.key === "rest") - Number(b.key === "rest") || b.amount - a.amount);
   const unsorted = d.categories.find((c) => c.key === "uncategorised")?.count ?? 0;
   return [
-    splitBar(groups),
-    h("ul", { class: "groups" }, ...sorted.map((g) => h("li", {},
+    h("ul", { class: "list flush" }, ...sorted.map((g) => h("li", {},
       h("details", {},
         h("summary", {},
-          h("span", { class: `swatch g-${g.key}` }),
-          h("span", { class: "name" }, t.groups[g.key]),
-          h("span", { class: "share muted" }, share(g.amount, total)),
-          h("span", { class: "amount" }, money(g.amount))),
+          groupBadge(g.key),
+          h("span", { class: "grow" },
+            h("span", { class: "group-line" },
+              h("span", { class: "name" }, t.groups[g.key]),
+              h("span", { class: "muted" }, share(g.amount, total)),
+              h("span", { class: "amount" }, money(g.amount))),
+            h("span", { class: `group-bar g-${g.key}`, "aria-hidden": true, "--p": `${total > 0 ? Math.max(0, Math.min(100, (g.amount / total) * 100)) : 0}%` }))),
         h("ul", {}, ...g.categories.map((c) => h("li", {},
           h("button", { type: "button", class: "sub", onclick: () => openCategory(c.key) },
             icon(categoryIcon[c.key]),
             h("span", { class: "name" }, t.categories[c.key]),
             h("span", { class: "amount" }, money(c.amount)))))))))),
-    unsorted > 0 && h("button", { type: "button", class: "nudge", onclick: () => openCategory("uncategorised") }, t.sortOut(unsorted)),
+    unsorted > 0 && h("button", { type: "button", class: "tonal", onclick: () => openCategory("uncategorised") }, t.sortOut(unsorted)),
   ];
 }
 
-const totalSection = (d: Digest, before: Digest | null, actions: Actions): Node =>
+const totalSection = (st: Statement, d: Digest, before: Digest | null): Node =>
   h("section", { class: "hero" },
     h("h2", { class: "lead" }, t.spent),
-    h("p", { class: "total" }, money(d.total)),
+    bigMoney(d.total),
     h("p", { class: "muted" }, comparison(d, before)),
-    ...groupList(d, d.total, actions.openCategory));
+    // The payment is what the person has to act on, so it sits with the total.
+    st.dueDate && h("dl", { class: "ends ruled" },
+      h("div", {}, h("dt", {}, t.next.dueNote), h("dd", {}, money(st.summary.payToAvoidInterest))),
+      h("div", {}, h("dt", {}, t.next.due), h("dd", {}, day(st.dueDate)))));
 
 function share(part: number, whole: number): string {
   if (whole <= 0 || part <= 0) return "";
@@ -83,18 +88,18 @@ function share(part: number, whole: number): string {
 
 function statsSection(st: Statement, d: Digest): Node {
   const s = quickStats(st, d);
-  const tile = (i: keyof typeof statIcon, label: string, value: string, note: string, extra: Child = null) =>
+  const tile = (label: string, value: string, note: string, extra: Child = null) =>
     h("div", { class: "stat" },
-      h("dt", {}, icon(statIcon[i]), label),
+      h("dt", {}, label),
       h("dd", {}, h("span", { class: "value" }, value), extra, h("span", { class: "muted block name" }, note)));
   return section(t.stats.title, h("dl", { class: "stats" },
-    tile("day", t.stats.perDay, money(s.perDay), t.stats.perDayNote),
-    s.biggest && tile("biggest", t.stats.biggest, money(s.biggest.amount), s.biggest.merchant),
-    s.mostVisited && tile("visited", t.stats.visited, s.mostVisited.merchant, t.times(s.mostVisited.count)),
-    s.topWeekday && tile("weekday", t.stats.weekday, weekdayName(s.topWeekday.weekday), t.stats.weekdayNote(money(s.topWeekday.amount))),
-    s.creditUsed && tile("credit", t.stats.credit, `${Math.round(s.creditUsed.ratio * 100)}%`, t.stats.creditNote(rounded(s.creditUsed.owed), rounded(s.creditUsed.limit)),
+    tile(t.stats.perDay, money(s.perDay), t.stats.perDayNote),
+    s.biggest && tile(t.stats.biggest, money(s.biggest.amount), pretty(s.biggest.merchant)),
+    s.mostVisited && tile(t.stats.visited, pretty(s.mostVisited.merchant), t.times(s.mostVisited.count)),
+    s.topWeekday && tile(t.stats.weekday, weekdayName(s.topWeekday.weekday), t.stats.weekdayNote(money(s.topWeekday.amount))),
+    s.creditUsed && tile(t.stats.credit, `${Math.round(s.creditUsed.ratio * 100)}%`, t.stats.creditNote(rounded(s.creditUsed.owed), rounded(s.creditUsed.limit)),
       h("span", { class: "meter", "aria-hidden": true, "--p": `${Math.min(100, s.creditUsed.ratio * 100)}%` })),
-    tile("fees", t.stats.fees, money(s.fees), s.fees > 0 ? t.stats.feesNote : t.stats.feesNone)));
+    tile(t.stats.fees, money(s.fees), s.fees > 0 ? t.stats.feesNote : t.stats.feesNone)));
 }
 
 function nextSection(st: Statement, all: Statement[], overrides: Overrides): Node {
@@ -105,10 +110,7 @@ function nextSection(st: Statement, all: Statement[], overrides: Overrides): Nod
     h("span", {}, label, h("span", { class: "muted block" }, note)),
     h("span", { class: "amount" }, amount));
   return section(t.next.title,
-    st.dueDate && h("div", { class: "due" },
-      h("span", {}, t.next.due(fullDate(st.dueDate)), h("span", { class: "muted block" }, t.next.dueNote)),
-      h("span", { class: "amount" }, money(st.summary.payToAvoidInterest))),
-    h("div", { class: "card forecast" },
+    h("div", { class: "panel forecast" },
       h("p", {}, t.next.estimate(month(next))),
       h("p", { class: "figure" }, t.next.about(rounded(f.total))),
       h("div", { class: "split", "aria-hidden": true },
@@ -119,7 +121,7 @@ function nextSection(st: Statement, all: Statement[], overrides: Overrides): Nod
         part("f-known", t.next.committed, t.next.committedNote, money(f.committed)),
         part("f-recurring", t.next.recurring, t.next.recurringNote, rounded(f.recurring)),
         part("f-usual", t.next.usual, t.next.usualNote(f.periods), rounded(f.usual))),
-      f.oneOffs.length > 0 && h("p", { class: "muted" }, t.next.oneOffs(f.oneOffs.map((l) => `${l.merchant} (${rounded(l.amount)})`).join(", ")))));
+      f.oneOffs.length > 0 && h("p", { class: "muted" }, t.next.oneOffs(f.oneOffs.map((l) => `${pretty(l.merchant)} (${rounded(l.amount)})`).join(", ")))));
 }
 
 function shiftMonth(iso: string): string {
@@ -134,21 +136,22 @@ export function summaryView(st: Statement, all: Statement[], overrides: Override
   const history = all.filter((s) => s.card === st.card).slice(0, 8).reverse();
   const stairs = staircase(schedule(st), planName);
   return [
+    totalSection(st, d, beforeDigest),
     mismatchNotice(st),
-    totalSection(d, beforeDigest, actions),
+    section(t.whereTo, ...groupList(d, d.total, actions.openCategory)),
+    nextSection(st, all, overrides),
     history.length > 1 && section(t.history, historyChart(
       history.map((s) => ({ id: s.id, month: s.periodEnd, total: digest(s, overrides).total })), st.id, actions.openStatement)),
     statsSection(st, d),
-    nextSection(st, all, overrides),
     section(t.dayByDay, h("p", { class: "muted" }, t.dayByDayNote),
       dayChart(dailyPurchases(st, d), before && beforeDigest ? dailyPurchases(before, beforeDigest) : null)),
     section(t.topMerchants, h("ol", { class: "list" }, ...d.merchants.slice(0, 5).map((m) =>
       h("li", { class: "row" },
-        h("span", {}, h("span", { class: "name" }, m.key), h("span", { class: "muted block" }, t.times(m.count))),
+        h("span", {}, h("span", { class: "name" }, pretty(m.key)), h("span", { class: "muted block" }, t.times(m.count))),
         h("span", { class: "amount" }, money(m.amount)))))),
     section(t.endingSoon, endingSoon(st)),
     stairs && section(t.staircase, h("p", { class: "muted" }, t.staircaseHint), stairs,
-      h("button", { type: "button", onclick: actions.openPlans }, t.seePlans)),
+      h("button", { type: "button", class: "tonal", onclick: actions.openPlans }, t.seePlans)),
   ];
 }
 
@@ -167,7 +170,7 @@ function planRow(st: Statement, p: Plan): Node {
 function endingSoon(st: Statement): Node {
   const plans = endingWithin(st, 2);
   if (!plans.length) return h("p", { class: "muted" }, t.endingNone);
-  return h("div", { class: "stackless" },
+  return h("div", {},
     h("p", {}, t.freesUp(money(plans.reduce((a, p) => a + p.payment, 0)))),
     h("ul", { class: "list" }, ...plans.map((p) => planRow(st, p))));
 }
@@ -176,12 +179,13 @@ export function plansView(st: Statement): Child[] {
   if (!st.plans.length) return [h("p", { class: "muted" }, t.noPlans)];
   const months = schedule(st);
   const soon = endingWithin(st, 2);
-  const later = st.plans.filter((p) => !soon.includes(p)).sort((a, b) => remaining(a) - remaining(b) || b.payment - a.payment);
+  const later = st.plans.filter((p) => !soon.includes(p) && remaining(p) > 0).sort((a, b) => remaining(a) - remaining(b) || b.payment - a.payment);
   const stairs = staircase(months, planName);
   return [
-    h("dl", { class: "pair" },
-      h("div", {}, h("dt", {}, t.monthlyNow), h("dd", {}, money(months[0]?.amount ?? 0))),
-      h("div", {}, h("dt", {}, t.stillOwed), h("dd", {}, money(st.plans.reduce((a, p) => a + p.pending, 0))))),
+    h("section", { class: "hero" },
+      h("h2", { class: "lead" }, t.monthlyNow),
+      bigMoney(months[0]?.amount ?? 0),
+      h("p", { class: "muted" }, t.stillOwed(money(st.plans.reduce((a, p) => a + p.pending, 0))))),
     stairs && section(t.staircase, stairs),
     section(t.endingSoon, endingSoon(st)),
     later.length > 0 && section(t.laterPlans, h("ul", { class: "list" }, ...later.map((p) => planRow(st, p)))),
@@ -216,18 +220,27 @@ export function movementsView(entries: Entry[], filter: MovementFilter, actions:
         h("ul", {}, ...group.map((e) => entryRow(e, actions))))));
   };
 
-  const search = h("input", { type: "search", id: "search", value: filter.query, autocomplete: "off", enterkeyhint: "search" });
+  const search = h("input", { type: "search", value: filter.query, autocomplete: "off", enterkeyhint: "search", placeholder: t.search, "aria-label": t.search });
   search.addEventListener("input", () => { filter.query = search.value; update(); });
-  const option = (value: string, label: string) => h("option", { value, selected: value === filter.category }, label);
-  const select = h("select", { id: "filter" }, option("all", t.allCategories), hasIncome && option("income", t.income),
-    ...present.map((c) => option(c, t.categories[c])));
-  select.addEventListener("change", () => { filter.category = select.value as MovementFilter["category"]; update(); });
+  const amounts = new Map(present.map((c) => [c, total(spent.filter((e) => e.category === c))]));
+  const options: [MovementFilter["category"], string][] = [
+    ["all", t.allCategories], ...(hasIncome ? [["income", t.income] as [MovementFilter["category"], string]] : []),
+    ...present.sort((a, b) => amounts.get(b)! - amounts.get(a)!).map((c): [Category, string] => [c, t.categories[c]]),
+  ];
+  const chips = options.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(value === filter.category), onclick: () => {
+    filter.category = value;
+    chips.forEach((c, i) => c.setAttribute("aria-pressed", String(options[i]![0] === value)));
+    update();
+  } }, label));
+  const strip = h("div", { class: "chips", role: "group", "aria-label": t.filter }, ...chips);
+  // Arriving from a category: bring its chip into view once it is on the page.
+  requestAnimationFrame(() => {
+    const chosen = chips[options.findIndex(([v]) => v === filter.category)];
+    if (chosen) strip.scrollLeft = chosen.offsetLeft - strip.offsetLeft - 20;
+  });
   update();
   return [
-    h("div", { class: "filters" },
-      h("label", { class: "field", for: "search" }, t.search, search),
-      h("label", { class: "field", for: "filter" }, t.filter, select),
-      count),
+    h("div", { class: "filters" }, h("div", { class: "search" }, icon(uiIcon.search), search), strip, count),
     results,
   ];
 }
@@ -244,11 +257,11 @@ function entryNote(e: Entry): string {
 function entryRow(e: Entry, actions: Actions): Node {
   const isPayment = e.kind === "payment";
   const image = e.counts === "in" || e.kind === "borrowed" ? flowIcon.income : e.kind === "own" ? flowIcon.moved
-    : isPayment || e.kind === "card" ? statIcon.credit : categoryIcon[e.category];
+    : isPayment || e.kind === "card" ? uiIcon.card : null;
   const content = [
-    h("span", { class: "badge" }, icon(image)),
+    image ? plainBadge(image) : categoryBadge(e.category),
     h("span", { class: "grow" },
-      h("span", { class: "name" }, isPayment ? t.notCounted.payment : e.kind === "deferred" ? t.categories.deferred : e.name),
+      h("span", { class: "name" }, isPayment ? t.notCounted.payment : e.kind === "deferred" ? t.categories.deferred : pretty(e.name)),
       !isPayment && h("span", { class: "muted block" }, entryNote(e)),
       e.source === "debit" && e.name.toUpperCase() !== e.note && h("span", { class: "muted block" }, e.note),
       e.foreign ? h("span", { class: "muted block" }, `${e.foreign.currency} ${(e.foreign.amount / 100).toFixed(2)}`) : null),

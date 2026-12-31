@@ -17,7 +17,7 @@ import * as store from "./store";
 import { askCategory, askCommitment, askEntry, askNewPassword, askPassword } from "./ui/dialogs";
 import { day, download, fullDate, h, month as monthLabel } from "./ui/dom";
 import { t } from "./ui/es";
-import { icon, tabIcon } from "./ui/icons";
+import { icon, plainBadge, tabIcon, uiIcon } from "./ui/icons";
 import { fixedView, homeView, trendsView, type Ctx } from "./ui/money";
 import { movementsView, plansView, summaryView, type Child, type MovementFilter } from "./ui/views";
 
@@ -47,6 +47,7 @@ function say(message: string, keep = false): void {
 }
 
 const periodLabel = (s: { periodStart: string; periodEnd: string }) => `${day(s.periodStart)} a ${fullDate(s.periodEnd)}`;
+const shortPeriod = (s: { periodStart: string; periodEnd: string }) => `${day(s.periodStart)} a ${day(s.periodEnd)} ${s.periodEnd.slice(0, 4)}`;
 const button = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
 
 async function reload(): Promise<void> {
@@ -228,20 +229,30 @@ async function restore(file: File): Promise<void> {
 
 function settingsView(): Node[] {
   const s = t.settings;
-  const row = (name: string, x: { id: string; periodStart: string; periodEnd: string }, remove: (id: string) => Promise<void>) =>
-    h("li", { class: "row" }, h("span", {}, h("span", { class: "name" }, name), h("span", { class: "muted block" }, periodLabel(x))),
-      button(s.remove, () => {
-        if (confirm(s.removeConfirm(`${name}, ${periodLabel(x)}`))) void remove(x.id).then(reload);
-      }));
+  type Held = { id: string; periodStart: string; periodEnd: string };
+  /** One closed line for each account, with its statements inside. */
+  const accounts = <T extends Held>(kind: "debit" | "credit", items: T[], nameOf: (x: T) => string, remove: (id: string) => Promise<void>) => {
+    const names = [...new Set(items.map(nameOf))];
+    return names.map((name) => {
+      const mine = items.filter((x) => nameOf(x) === name);
+      return h("li", {}, h("details", {},
+        h("summary", {}, plainBadge(kind === "debit" ? uiIcon.account : uiIcon.card),
+          h("span", { class: "grow" }, h("span", { class: "name" }, `${s[kind]}: ${name}`), h("span", { class: "muted block" }, s.saved(mine.length, fullDate(mine[0]!.periodEnd))))),
+        h("ul", { class: "held" }, ...mine.map((x) => h("li", { class: "row" }, h("span", {}, shortPeriod(x)),
+          h("button", { type: "button", class: "quiet", "aria-label": `${s.remove} ${periodLabel(x)}`, onclick: () => {
+            if (confirm(s.removeConfirm(`${s[kind]}: ${name}, ${periodLabel(x)}`))) void remove(x.id).then(reload);
+          } }, s.remove))))));
+    });
+  };
   const label = (e: Entry) => (e.counts === "in" ? t.income : e.kind in t.notCounted ? t.notCounted[e.kind as keyof typeof t.notCounted] : t.categories[e.category]);
   return [
     h("section", {},
       h("h2", {}, s.statements),
-      h("ul", { class: "list" },
-        ...data.debits.map((d) => row(`${s.debit}: ${d.account}`, d, store.deleteDebit)),
-        ...data.statements.map((x) => row(`${s.credit}: ${x.card}`, x, store.deleteStatement))),
+      h("ul", { class: "list flush" },
+        ...accounts("debit", data.debits, (d) => d.account, store.deleteDebit),
+        ...accounts("credit", data.statements, (x) => x.card, store.deleteStatement)),
       button(s.add, startImport, "primary")),
-    h("section", { class: "stack" },
+    h("section", {},
       h("h2", {}, s.data),
       entries.length ? button(s.csv, () => download(`movimientos-${today()}.csv`, "text/csv",
         toCsv(t.csvHeader, entries.map((e) => ({ ...e, description: e.name, counts: e.counts === "out", entry: e })), (l) => label(l.entry), t.yes, t.no))) : "",
@@ -273,46 +284,65 @@ function goCard(next: CardTab): void {
 }
 
 function emptyView(): Node[] {
-  return [h("section", { class: "empty" },
+  return [
     h("div", { class: "empty-steps", "aria-hidden": true }, h("i"), h("i"), h("i"), h("i"), h("i")),
     h("h1", {}, t.empty.title),
     h("p", {}, t.empty.body),
-    button(t.importPdf, startImport, "primary"))];
+    button(t.importPdf, startImport, "primary")];
 }
 
 const clearFilter = () => { filter = { category: "all", query: "" }; };
 
 function cardView(st: Statement | undefined): Child[] {
   if (!st) return [h("p", { class: "muted" }, t.home.noCard), button(t.importPdf, startImport, "primary")];
-  const tabs = h("div", { class: "segments" }, ...(Object.keys(t.cardTabs) as CardTab[]).map((x) =>
-    h("button", { type: "button", "aria-current": x === cardTab ? "true" : undefined, onclick: () => { clearFilter(); goCard(x); } }, t.cardTabs[x])));
-  return [tabs, ...(cardTab === "plans" ? plansView(st)
+  return cardTab === "plans" ? plansView(st)
     : cardTab === "movements" ? movementsView(entries.filter((e) => e.id.startsWith(`${st.id}#`)), filter, actions)
-    : summaryView(st, data.statements, data.overrides, actions))];
+    : summaryView(st, data.statements, data.overrides, actions);
 }
 
-function picker(label: string, options: [string, string][], current: string, pick: (v: string) => void): Node {
-  return h("select", { "aria-label": label, onchange: (e: Event) => { pick((e.target as HTMLSelectElement).value); render(); } },
-    ...options.map(([value, text]) => h("option", { value, selected: value === current }, text)));
+const cardTabs = () => h("div", { class: "segments" }, ...(Object.keys(t.cardTabs) as CardTab[]).map((x) =>
+  h("button", { type: "button", "aria-current": x === cardTab ? "true" : undefined, onclick: () => { clearFilter(); goCard(x); } }, t.cardTabs[x])));
+
+/** Move one step with the arrows, or jump with the list. Options go from newest to oldest. */
+function stepper(kind: "month" | "period", options: [string, string][], current: string, pick: (v: string) => void): Node {
+  const at = options.findIndex(([value]) => value === current);
+  const choose = (value: string, control: string) => {
+    pick(value);
+    render();
+    // Drawing again replaced the control that was in use.
+    const again = document.querySelector<HTMLButtonElement>(`[data-step="${control}"]`);
+    (again?.disabled ? document.querySelector<HTMLElement>('[data-step="list"]') : again)?.focus({ preventScroll: true });
+  };
+  const arrow = (to: number, label: string, node: typeof uiIcon.back, control: string) =>
+    h("button", { type: "button", class: "round", "aria-label": label, "data-step": control, disabled: !options[to], onclick: () => choose(options[to]![0], control) }, icon(node));
+  return h("div", { class: "stepper" },
+    arrow(at + 1, t.earlier[kind], uiIcon.back, "back"),
+    h("select", { "aria-label": t[kind], "data-step": "list", onchange: (e: Event) => choose((e.target as HTMLSelectElement).value, "list") },
+      ...options.map(([value, text]) => h("option", { value, selected: value === current }, text))),
+    arrow(at - 1, t.later[kind], uiIcon.forward, "forward"));
 }
+
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function render(): void {
   const any = data.statements.length + data.debits.length + data.commitments.length > 0;
   if (!any && tab !== "settings" && tab !== "fixed") {
-    app.replaceChildren(h("main", {}, ...emptyView(), button(t.tabs.settings, () => go("settings"), "quiet")), status);
+    app.replaceChildren(h("main", { class: "start" }, ...emptyView(), button(t.tabs.settings, () => go("settings"), "quiet")), status);
     return;
   }
   const byMonth = tab === "home" || tab === "movements";
   const chooser = byMonth && months.length
-    ? picker(t.month, [...months].reverse().map((m) => [m.month, monthLabel(m.month)]), currentMonth, (v) => { currentMonth = v; })
+    ? stepper("month", [...months].reverse().map((m) => [m.month, upper(monthLabel(m.month))]), currentMonth, (v) => { currentMonth = v; })
     : tab === "card" && data.statements.length
-      ? picker(t.period, data.statements.map((s) => [s.id, periodLabel(s)]), currentId, (v) => { currentId = v; }) : null;
-  const header = h("header", {}, h("h1", {}, tab === "home" ? t.title : t.tabs[tab]), chooser,
-    h("button", { type: "button", class: "gear", "aria-label": t.tabs.settings, "aria-current": tab === "settings" ? "page" : undefined, onclick: () => go("settings") }, icon(tabIcon.settings)));
+      ? stepper("period", data.statements.map((s) => [s.id, shortPeriod(s)]), currentId, (v) => { currentId = v; }) : null;
+  // With a month or period to choose, the bottom bar already says where we are.
+  const header = h("header", {}, h("div", { class: "bar" }, h("h1", { class: chooser ? "unseen" : undefined }, tab === "home" ? t.title : t.tabs[tab]), chooser,
+    h("button", { type: "button", class: "round gear", "aria-label": t.tabs.settings, "aria-current": tab === "settings" ? "page" : undefined, onclick: () => go("settings") }, icon(tabIcon.settings))),
+    tab === "card" && data.statements.length > 0 && cardTabs());
   const ctx: Ctx = { data, entries, months, month: currentMonth, today: today() };
   const needsData = !months.length && ["home", "trends", "movements"].includes(tab);
   const content: Child[] =
-    needsData ? emptyView()
+    needsData ? [h("p", {}, t.empty.body), button(t.importPdf, startImport, "primary")]
     : tab === "settings" ? settingsView()
     : tab === "home" ? homeView(ctx, actions)
     : tab === "trends" ? trendsView(ctx)
