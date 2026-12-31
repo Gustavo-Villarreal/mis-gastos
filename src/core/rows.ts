@@ -21,7 +21,7 @@ export function toRows(pieces: TextPiece[]): Row[] {
       end = p.x + p.width;
     }
     return {
-      cells: line.map((p) => ({ x: p.x, text: p.text.trim() })),
+      cells: line.map((p) => ({ x: p.x, end: p.x + p.width, text: p.text.trim() })),
       text: text.replace(/\s+/g, " ").trim(),
     };
   });

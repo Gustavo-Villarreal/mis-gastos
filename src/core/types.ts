@@ -2,7 +2,7 @@
 
 /** One visual line of the PDF: text fragments with their horizontal position. */
 export interface Row {
-  cells: { x: number; text: string }[];
+  cells: { x: number; end?: number; text: string }[];
   text: string;
 }
 
@@ -54,7 +54,34 @@ export interface Statement {
 }
 
 export interface Mismatch {
-  check: "charges" | "credits" | "plans" | "regular" | "balance";
+  check: "charges" | "credits" | "plans" | "regular" | "balance" | "final";
   printed: number;
   computed: number;
+}
+
+/** A movement of a debit account. */
+export interface DebitMovement {
+  date: string;
+  description: string;
+  /** What the person wrote on a transfer, without long numbers. */
+  concept: string;
+  /** Short code that recognises the other account again without storing its number. */
+  who: string | null;
+  /** Positive for money out, negative for money in. */
+  amount: number;
+}
+
+export interface DebitStatement {
+  id: string;
+  account: string;
+  /** Short code of this account's own number. */
+  own: string | null;
+  periodStart: string;
+  periodEnd: string;
+  opening: number;
+  closing: number;
+  /** Money in "apartados". */
+  setAside: number;
+  movements: DebitMovement[];
+  mismatches: Mismatch[];
 }

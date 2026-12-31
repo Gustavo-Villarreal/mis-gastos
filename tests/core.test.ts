@@ -100,7 +100,7 @@ describe("categories", () => {
 });
 
 // Private samples are never committed, so only general facts are checked here.
-const samples = existsSync("samples") ? readdirSync("samples").filter((f) => f.endsWith(".pdf")) : [];
+const samples = existsSync("samples") ? readdirSync("samples").filter((f) => f.endsWith(".pdf") && !f.includes("debit")) : [];
 describe.skipIf(!samples.length)("scrubbed samples", () => {
   it.each(samples)("%s reconciles with the bank's own totals", async (file) => {
     const real = parseStatement(await readPdf(new Uint8Array(readFileSync(`samples/${file}`))));

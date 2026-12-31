@@ -3,27 +3,37 @@ import "@fontsource-variable/hanken-grotesk";
 import "./ui/style.css";
 import { GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { statementLines, type Line, type Overrides } from "./core/analyze";
-import { CHOOSABLE, type Category } from "./core/categories";
+import type { Category } from "./core/categories";
 import { toCsv } from "./core/csv";
+import { today } from "./core/dates";
+import { isDebit, parseDebit } from "./core/debit";
+import { buildLedger, type Data, type Entry } from "./core/ledger";
 import { ParseError, parseStatement } from "./core/parse";
 import { PasswordNeeded, readPdf } from "./core/pdf";
-import type { Statement } from "./core/types";
+import { bestMonth, monthlyTotals, type MonthTotals } from "./core/trends";
+import type { DebitStatement, Row, Statement } from "./core/types";
+import { lock, readLocked, unlock } from "./core/vault";
 import * as store from "./store";
-import { day, download, fullDate, h } from "./ui/dom";
+import { askCategory, askCommitment, askEntry, askNewPassword, askPassword } from "./ui/dialogs";
+import { day, download, fullDate, h, month as monthLabel } from "./ui/dom";
 import { t } from "./ui/es";
 import { icon, tabIcon } from "./ui/icons";
-import { movementsView, plansView, summaryView, type MovementFilter } from "./ui/views";
+import { fixedView, homeView, trendsView, type Ctx } from "./ui/money";
+import { movementsView, plansView, summaryView, type Child, type MovementFilter } from "./ui/views";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 type Tab = keyof typeof t.tabs;
-const TABS: Tab[] = ["summary", "plans", "movements", "settings"];
+type CardTab = keyof typeof t.cardTabs;
+const TABS: Tab[] = ["home", "trends", "fixed", "card", "movements"];
 
-let statements: Statement[] = [];
-let overrides: Overrides = {};
+let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [] };
+let entries: Entry[] = [];
+let months: MonthTotals[] = [];
 let currentId = "";
-let tab: Tab = "summary";
+let currentMonth = "";
+let tab: Tab = "home";
+let cardTab: CardTab = "summary";
 let filter: MovementFilter = { category: "all", query: "" };
 
 const app = document.getElementById("app")!;
@@ -36,153 +46,212 @@ function say(message: string, keep = false): void {
   if (message && !keep) statusTimer = window.setTimeout(() => (status.textContent = ""), 6000);
 }
 
-const periodLabel = (s: Statement) => `${day(s.periodStart)} a ${fullDate(s.periodEnd)}`;
+const periodLabel = (s: { periodStart: string; periodEnd: string }) => `${day(s.periodStart)} a ${fullDate(s.periodEnd)}`;
+const button = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
 
 async function reload(): Promise<void> {
-  ({ statements, overrides } = await store.loadAll());
-  if (!statements.some((s) => s.id === currentId)) currentId = statements[0]?.id ?? "";
+  data = await store.loadAll();
+  entries = buildLedger(data);
+  months = monthlyTotals(data, entries);
+  if (!data.statements.some((s) => s.id === currentId)) currentId = data.statements[0]?.id ?? "";
+  if (!months.some((m) => m.month === currentMonth)) currentMonth = bestMonth(months);
   render();
+}
+
+/** Save something and redraw without losing the place on the page. */
+async function change(work: () => Promise<void>, message = t.saved): Promise<void> {
+  await work();
+  const scroll = window.scrollY;
+  await reload();
+  window.scrollTo(0, scroll);
+  say(message);
 }
 
 // ---------------------------------------------------------------- importing
 
-function pickFile(accept: string, onFile: (f: File) => void): void {
+function pickFiles(accept: string, multiple: boolean, onFiles: (f: File[]) => void): void {
   // Kept in the page while the picker is open: Android can discard a loose input.
   document.querySelector(".file-input")?.remove();
-  const input = h("input", { type: "file", accept, class: "file-input", tabindex: -1, "aria-label": t.importPdf });
+  const input = h("input", { type: "file", accept, multiple, class: "file-input", tabindex: -1, "aria-label": t.importPdf });
   input.addEventListener("change", () => {
-    const file = input.files?.[0];
+    const files = [...(input.files ?? [])];
     input.remove();
-    if (file) onFile(file);
+    if (files.length) onFiles(files);
   });
   document.body.append(input);
   input.click();
 }
 
-/** Show a dialog and resolve with the result, or null if it was dismissed. */
-function ask<T>(build: (finish: (value: T) => void, cancel: () => void) => Node[]): Promise<T | null> {
-  return new Promise((resolve) => {
-    let result: T | null = null;
-    const dialog = h("dialog", {});
-    dialog.append(...build((value) => { result = value; dialog.close(); }, () => dialog.close()));
-    dialog.addEventListener("close", () => { dialog.remove(); resolve(result); });
-    document.body.append(dialog);
-    dialog.showModal();
-  });
-}
+type Imported = { debit: DebitStatement } | { card: Statement };
 
-function askPassword(wrong: boolean): Promise<string | null> {
-  return ask<string>((finish, cancel) => {
-    const input = h("input", { type: "password", id: "pdf-password", autocomplete: "off", required: true });
-    return [h("form", { onsubmit: (e: Event) => { e.preventDefault(); finish(input.value); } },
-      h("h2", {}, t.password.title),
-      wrong && h("p", { role: "alert" }, t.password.wrong),
-      h("label", { class: "field", for: "pdf-password" }, t.password.label, input),
-      h("div", { class: "buttons" },
-        h("button", { type: "button", onclick: cancel }, t.cancel),
-        h("button", { type: "submit", class: "primary" }, t.password.open)))];
-  });
-}
-
-async function importPdf(file: File): Promise<void> {
-  say(t.reading, true);
-  let password: string | undefined;
-  for (;;) {
-    let statement: Statement;
+/** Read one PDF, asking for its password if needed. Null when the person gives up. */
+async function readStatement(file: File, passwords: string[]): Promise<Imported | null> {
+  const attempts: (string | undefined)[] = [undefined, ...passwords];
+  let rows: Row[] | null = null;
+  for (let wrong = false; !rows; ) {
+    const password = attempts.shift();
     try {
       // The PDF engine takes ownership of the bytes, so read them again each time.
-      statement = parseStatement(await readPdf(new Uint8Array(await file.arrayBuffer()), password));
+      rows = await readPdf(new Uint8Array(await file.arrayBuffer()), password);
+      if (password !== undefined && !passwords.includes(password)) passwords.push(password);
     } catch (e) {
-      if (e instanceof PasswordNeeded) {
-        const answer = await askPassword(e.wrong);
-        if (answer === null) return say("");
-        password = answer;
-        continue;
-      }
-      return say(e instanceof ParseError ? t.errors[e.code] : t.errors.pdf, true);
+      if (!(e instanceof PasswordNeeded)) throw e;
+      if (attempts.length) continue;
+      const answer = await askPassword(t.password, wrong);
+      if (answer === null) return null;
+      wrong = true;
+      attempts.push(answer);
     }
+  }
+  return isDebit(rows) ? { debit: parseDebit(rows) } : { card: parseStatement(rows) };
+}
+
+async function importPdfs(files: File[]): Promise<void> {
+  const failed: string[] = [];
+  const done: Imported[] = [];
+  // Statements from one bank usually share a password, so it is asked once.
+  const passwords: string[] = [];
+  for (const [i, file] of files.entries()) {
+    say(files.length > 1 ? t.readingOne(i + 1, files.length) : t.reading, true);
+    let read: Imported | null;
     try {
-      await store.saveStatement(statement);
+      read = await readStatement(file, passwords);
+    } catch (e) {
+      const reason = e instanceof ParseError ? t.errors[e.code] : t.errors.pdf;
+      failed.push(files.length > 1 ? t.notImported(file.name, reason) : reason);
+      continue;
+    }
+    if (!read) continue;
+    try {
+      await ("debit" in read ? store.saveDebit(read.debit) : store.saveStatement(read.card));
     } catch {
       return say(t.errors.storage, true);
     }
+    done.push(read);
+  }
+  if (done.length) {
     void navigator.storage?.persist?.();
-    currentId = statement.id;
-    tab = "summary";
+    const only = done.length === 1 ? done[0]! : null;
+    const isCard = only !== null && "card" in only;
+    if (isCard) currentId = only.card.id;
+    currentMonth = "";
     filter = { category: "all", query: "" };
+    // Without a debit account the card's own screen says more than the month.
+    tab = isCard && !data.debits.length ? "card" : "home";
+    cardTab = "summary";
     await reload();
     window.scrollTo(0, 0);
-    return say(t.imported(statement.movements.length));
   }
+  if (failed.length) return say(failed.join(" "), true);
+  const count = done.reduce((a, r) => a + ("debit" in r ? r.debit : r.card).movements.length, 0);
+  say(done.length ? t.imported(done.length, count) : "");
 }
 
-const startImport = () => pickFile("application/pdf,.pdf", (f) => void importPdf(f));
+const startImport = () => pickFiles("application/pdf,.pdf", true, (f) => void importPdfs(f));
 
 // ------------------------------------------------------------------ actions
 
 const actions = {
   openCategory(category: Category) {
     filter = { category, query: "" };
-    go("movements");
+    if (tab === "card") goCard("movements");
+    else go("movements");
   },
-  openPlans: () => go("plans"),
+  openPlans: () => goCard("plans"),
   openStatement(id: string) {
     currentId = id;
     render();
   },
-  async editLine(line: Line) {
-    const choice = await ask<Category>((finish, cancel) => {
-      const select = h("select", { id: "category" },
-        ...CHOOSABLE.map((c) => h("option", { value: c, selected: c === line.category }, t.categories[c])));
-      return [h("form", { onsubmit: (e: Event) => { e.preventDefault(); finish(select.value as Category); } },
-        h("h2", {}, t.changeCategory),
-        h("label", { class: "field", for: "category" }, line.merchant, select),
-        h("p", { class: "muted" }, t.appliesTo(line.merchant)),
-        h("div", { class: "buttons" },
-          h("button", { type: "button", onclick: cancel }, t.cancel),
-          h("button", { type: "submit", class: "primary" }, t.save)))];
+  openFixed: () => go("fixed"),
+  async editEntry(e: Entry) {
+    if (e.source === "card") {
+      const choice = await askCategory(e.name, e.category);
+      if (choice) await change(() => store.saveOverride(e.name, choice));
+      return;
+    }
+    const answer = await askEntry(e, data.commitments);
+    if (!answer) return;
+    const { rule, remember } = answer;
+    await change(async () => {
+      if (!remember) return store.saveRule(`one:${e.id}`, rule);
+      await store.saveRule(e.key!, rule);
+      // Shops share their category with the credit card.
+      if (e.key!.startsWith("shop:") && rule.category) await store.saveOverride(e.key!.slice(5), rule.category);
+      // "Not that fixed expense" has to be said about this payment itself.
+      if (e.suggested && !rule.commitment) await store.saveRule(`one:${e.id}`, rule);
+      else await store.deleteRule(`one:${e.id}`);
     });
-    if (!choice) return;
-    await store.saveOverride(line.merchant, choice);
-    const scroll = window.scrollY;
-    await reload();
-    window.scrollTo(0, scroll);
-    say(t.saved);
+  },
+  confirmLink(e: Entry, yes: boolean) {
+    const one = `one:${e.id}`;
+    void change(() => yes
+      ? store.saveRule(e.key ?? one, { kind: "spend", commitment: e.suggested! })
+      : store.saveRule(one, { kind: e.kind === "other-card" ? "other-card" : "spend" }));
+  },
+  async editCommitment(kind: "expense" | "loan", existing?: Data["commitments"][number]) {
+    const answer = await askCommitment(kind, existing, today());
+    if (answer === "remove") await change(() => store.deleteCommitment(existing!.id), t.fixed.removed);
+    else if (answer) await change(() => store.saveCommitment(answer), t.fixed.saved);
   },
 };
 
-function settingsView(st: Statement | undefined): Node[] {
+// ----------------------------------------------------------------- settings
+
+async function saveBackup(): Promise<void> {
+  const password = await askNewPassword();
+  if (password === null) return;
+  say(t.settings.locking, true);
+  const text = await lock(store.NAME, JSON.stringify(await store.makeBackup()), password);
+  download(`mis-gastos-${today()}.json`, "application/json", text);
+  say("");
+}
+
+async function restore(file: File): Promise<void> {
   const s = t.settings;
-  const today = new Date().toISOString().slice(0, 10);
-  const button = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
+  let text: string | null = await file.text();
+  const locked = readLocked(store.NAME, text);
+  if (locked) {
+    text = null;
+    for (let wrong = false; text === null; wrong = true) {
+      const password = await askPassword({ title: s.unlockTitle, label: t.password.label, wrong: s.unlockWrong, open: s.unlock }, wrong);
+      if (password === null) return say("");
+      say(s.unlocking, true);
+      text = await unlock(locked, password);
+    }
+  }
+  const backup = store.parseBackup(text);
+  if (!backup) return say(t.errors.backup, true);
+  await store.restoreBackup(backup);
+  await reload();
+  say(s.restored);
+}
+
+function settingsView(): Node[] {
+  const s = t.settings;
+  const row = (name: string, x: { id: string; periodStart: string; periodEnd: string }, remove: (id: string) => Promise<void>) =>
+    h("li", { class: "row" }, h("span", {}, h("span", { class: "name" }, name), h("span", { class: "muted block" }, periodLabel(x))),
+      button(s.remove, () => {
+        if (confirm(s.removeConfirm(`${name}, ${periodLabel(x)}`))) void remove(x.id).then(reload);
+      }));
+  const label = (e: Entry) => (e.counts === "in" ? t.income : e.kind in t.notCounted ? t.notCounted[e.kind as keyof typeof t.notCounted] : t.categories[e.category]);
   return [
     h("section", {},
       h("h2", {}, s.statements),
-      h("ul", { class: "list" }, ...statements.map((x) => h("li", { class: "row" },
-        h("span", { class: "name" }, periodLabel(x)),
-        button(s.remove, async () => {
-          if (!confirm(s.removeConfirm(periodLabel(x)))) return;
-          await store.deleteStatement(x.id);
-          await reload();
-        })))),
-      button(t.importPdf, startImport, "primary")),
+      h("ul", { class: "list" },
+        ...data.debits.map((d) => row(`${s.debit}: ${d.account}`, d, store.deleteDebit)),
+        ...data.statements.map((x) => row(`${s.credit}: ${x.card}`, x, store.deleteStatement))),
+      button(s.add, startImport, "primary")),
     h("section", { class: "stack" },
       h("h2", {}, s.data),
-      st ? button(s.csv, () => download(`gastos-${st.periodEnd}.csv`, "text/csv",
-        toCsv(t.csvHeader, statementLines(st, overrides), (l) => t.categories[l.category], t.yes, t.no))) : "",
-      button(s.backup, async () => download(`mis-gastos-${today}.json`, "application/json", JSON.stringify(await store.makeBackup()))),
+      entries.length ? button(s.csv, () => download(`movimientos-${today()}.csv`, "text/csv",
+        toCsv(t.csvHeader, entries.map((e) => ({ ...e, description: e.name, counts: e.counts === "out", entry: e })), (l) => label(l.entry), t.yes, t.no))) : "",
+      button(s.backup, () => void saveBackup()),
       h("p", { class: "muted" }, s.backupNote),
-      button(s.restore, () => pickFile("application/json,.json", async (f) => {
-        const backup = store.parseBackup(await f.text());
-        if (!backup) return say(t.errors.backup, true);
-        await store.restoreBackup(backup);
-        await reload();
-        say(s.restored);
-      })),
+      button(s.restore, () => pickFiles("application/json,.json", false, ([f]) => void restore(f!))),
       button(s.wipe, async () => {
         if (!confirm(s.wipeConfirm)) return;
         await store.deleteEverything();
-        tab = "summary";
+        tab = "home";
         await reload();
         say(s.wiped);
       }, "danger")),
@@ -198,8 +267,12 @@ function go(next: Tab): void {
   window.scrollTo(0, 0);
 }
 
+function goCard(next: CardTab): void {
+  cardTab = next;
+  go("card");
+}
+
 function emptyView(): Node[] {
-  const button = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
   return [h("section", { class: "empty" },
     h("div", { class: "empty-steps", "aria-hidden": true }, h("i"), h("i"), h("i"), h("i"), h("i")),
     h("h1", {}, t.empty.title),
@@ -207,24 +280,48 @@ function emptyView(): Node[] {
     button(t.importPdf, startImport, "primary"))];
 }
 
+const clearFilter = () => { filter = { category: "all", query: "" }; };
+
+function cardView(st: Statement | undefined): Child[] {
+  if (!st) return [h("p", { class: "muted" }, t.home.noCard), button(t.importPdf, startImport, "primary")];
+  const tabs = h("div", { class: "segments" }, ...(Object.keys(t.cardTabs) as CardTab[]).map((x) =>
+    h("button", { type: "button", "aria-current": x === cardTab ? "true" : undefined, onclick: () => { clearFilter(); goCard(x); } }, t.cardTabs[x])));
+  return [tabs, ...(cardTab === "plans" ? plansView(st)
+    : cardTab === "movements" ? movementsView(entries.filter((e) => e.id.startsWith(`${st.id}#`)), filter, actions)
+    : summaryView(st, data.statements, data.overrides, actions))];
+}
+
+function picker(label: string, options: [string, string][], current: string, pick: (v: string) => void): Node {
+  return h("select", { "aria-label": label, onchange: (e: Event) => { pick((e.target as HTMLSelectElement).value); render(); } },
+    ...options.map(([value, text]) => h("option", { value, selected: value === current }, text)));
+}
+
 function render(): void {
-  const st = statements.find((s) => s.id === currentId);
-  if (!st && tab !== "settings") {
-    const link = h("button", { type: "button", class: "quiet", onclick: () => go("settings") }, t.tabs.settings);
-    app.replaceChildren(h("main", {}, ...emptyView(), link), status);
+  const any = data.statements.length + data.debits.length + data.commitments.length > 0;
+  if (!any && tab !== "settings" && tab !== "fixed") {
+    app.replaceChildren(h("main", {}, ...emptyView(), button(t.tabs.settings, () => go("settings"), "quiet")), status);
     return;
   }
-  const header = h("header", {},
-    h("h1", {}, t.title),
-    statements.length ? h("select", { "aria-label": t.period, onchange: (e: Event) => { currentId = (e.target as HTMLSelectElement).value; render(); } },
-      ...statements.map((s) => h("option", { value: s.id, selected: s.id === currentId }, periodLabel(s)))) : null);
-  const content =
-    tab === "settings" || !st ? settingsView(st)
-    : tab === "plans" ? plansView(st)
-    : tab === "movements" ? movementsView(st, overrides, filter, actions)
-    : summaryView(st, statements, overrides, actions);
+  const byMonth = tab === "home" || tab === "movements";
+  const chooser = byMonth && months.length
+    ? picker(t.month, [...months].reverse().map((m) => [m.month, monthLabel(m.month)]), currentMonth, (v) => { currentMonth = v; })
+    : tab === "card" && data.statements.length
+      ? picker(t.period, data.statements.map((s) => [s.id, periodLabel(s)]), currentId, (v) => { currentId = v; }) : null;
+  const header = h("header", {}, h("h1", {}, tab === "home" ? t.title : t.tabs[tab]), chooser,
+    h("button", { type: "button", class: "gear", "aria-label": t.tabs.settings, "aria-current": tab === "settings" ? "page" : undefined, onclick: () => go("settings") }, icon(tabIcon.settings)));
+  const ctx: Ctx = { data, entries, months, month: currentMonth, today: today() };
+  const needsData = !months.length && ["home", "trends", "movements"].includes(tab);
+  const content: Child[] =
+    needsData ? emptyView()
+    : tab === "settings" ? settingsView()
+    : tab === "home" ? homeView(ctx, actions)
+    : tab === "trends" ? trendsView(ctx)
+    : tab === "fixed" ? fixedView(ctx, actions)
+    : tab === "card" ? cardView(data.statements.find((s) => s.id === currentId))
+    // The debit account already shows the payment to the card.
+    : movementsView((months.find((m) => m.month === currentMonth)?.entries ?? []).filter((e) => e.kind !== "payment" || !data.debits.length), filter, actions);
   const nav = h("nav", {}, ...TABS.map((x) =>
-    h("button", { type: "button", "aria-current": x === tab ? "page" : undefined, onclick: () => { if (x === "movements") filter = { category: "all", query: "" }; go(x); } }, icon(tabIcon[x]), t.tabs[x])));
+    h("button", { type: "button", "aria-current": x === tab ? "page" : undefined, onclick: () => { clearFilter(); go(x); } }, icon(tabIcon[x]), t.tabs[x])));
   app.replaceChildren(header, h("main", {}, ...content.filter((c) => c !== null && c !== false)), nav, status);
 }
 

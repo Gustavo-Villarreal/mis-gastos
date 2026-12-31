@@ -1,10 +1,12 @@
-import { CATEGORIES } from "./core/categories";
-import type { Overrides } from "./core/analyze";
-import type { Statement } from "./core/types";
+import { CATEGORIES, type Category } from "./core/categories";
+import { EVERY, VIA, type Commitment } from "./core/commitments";
+import { RULE_KINDS, type Data, type Rule } from "./core/ledger";
+import type { DebitStatement, Statement } from "./core/types";
 
 /** Everything lives in this browser's IndexedDB. There is no server. */
-const NAME = "bank-statement-digest";
-type Store = "statements" | "overrides";
+export const NAME = "bank-statement-digest";
+const STORES = ["statements", "overrides", "debits", "rules", "commitments"] as const;
+type Store = (typeof STORES)[number];
 
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -17,12 +19,19 @@ function done<T>(request: IDBRequest<T>): Promise<T> {
 
 function open(): Promise<IDBDatabase> {
   opening ??= (() => {
-    const request = indexedDB.open(NAME, 1);
+    const request = indexedDB.open(NAME, 2);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore("statements", { keyPath: "id" });
-      request.result.createObjectStore("overrides");
+      const db = request.result;
+      for (const name of STORES) {
+        if (db.objectStoreNames.contains(name)) continue;
+        db.createObjectStore(name, name === "overrides" || name === "rules" ? {} : { keyPath: "id" });
+      }
     };
-    return done(request);
+    return done(request).then((db) => {
+      // Let a newer version of the app, open in another tab, upgrade the database.
+      db.onversionchange = () => { db.close(); opening = null; };
+      return db;
+    });
   })();
   return opening;
 }
@@ -36,37 +45,50 @@ async function write(stores: Store[], work: (tx: IDBTransaction) => void): Promi
   });
 }
 
-export async function loadAll(): Promise<{ statements: Statement[]; overrides: Overrides }> {
-  const tx = (await open()).transaction(["statements", "overrides"]);
-  const store = tx.objectStore("overrides");
-  const [statements, keys, values] = await Promise.all([
-    done(tx.objectStore("statements").getAll() as IDBRequest<Statement[]>),
-    done(store.getAllKeys()),
-    done(store.getAll()),
+export async function loadAll(): Promise<Data> {
+  const tx = (await open()).transaction(STORES);
+  const all = <T>(name: Store) => done(tx.objectStore(name).getAll() as IDBRequest<T[]>);
+  const record = async <T>(name: Store): Promise<Record<string, T>> => {
+    const [keys, values] = await Promise.all([done(tx.objectStore(name).getAllKeys()), all<T>(name)]);
+    return Object.fromEntries(keys.map((k, i) => [String(k), values[i]!]));
+  };
+  const [statements, debits, commitments, overrides, rules] = await Promise.all([
+    all<Statement>("statements"), all<DebitStatement>("debits"), all<Commitment>("commitments"),
+    record<Category>("overrides"), record<Rule>("rules"),
   ]);
   statements.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
-  return { statements, overrides: Object.fromEntries(keys.map((k, i) => [String(k), values[i]])) };
+  debits.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+  return { statements, debits, commitments, overrides, rules };
 }
 
-export const saveStatement = (s: Statement) =>
-  write(["statements"], (tx) => void tx.objectStore("statements").put(s));
+const put = (name: Store) => (value: unknown, key?: string) => write([name], (tx) => void tx.objectStore(name).put(value, key));
+const remove = (name: Store) => (key: string) => write([name], (tx) => void tx.objectStore(name).delete(key));
 
-export const deleteStatement = (id: string) =>
-  write(["statements"], (tx) => void tx.objectStore("statements").delete(id));
+export const saveStatement = (s: Statement) => put("statements")(s);
+export const deleteStatement = remove("statements");
+export const saveDebit = (d: DebitStatement) => put("debits")(d);
+export const deleteDebit = remove("debits");
+export const saveOverride = (merchant: string, category: Category) => put("overrides")(category, merchant);
+export const saveRule = (key: string, rule: Rule) => put("rules")(rule, key);
+export const deleteRule = remove("rules");
+export const saveCommitment = (c: Commitment) => put("commitments")(c);
 
-export const saveOverride = (merchant: string, category: string) =>
-  write(["overrides"], (tx) => void tx.objectStore("overrides").put(category, merchant));
+/** Remove a fixed expense and everything that pointed to it. */
+export async function deleteCommitment(id: string): Promise<void> {
+  const { rules } = await loadAll();
+  await write(["commitments", "rules"], (tx) => {
+    tx.objectStore("commitments").delete(id);
+    for (const [key, rule] of Object.entries(rules)) if (rule.commitment === id) tx.objectStore("rules").delete(key);
+  });
+}
 
 export const deleteEverything = () =>
-  write(["statements", "overrides"], (tx) => {
-    tx.objectStore("statements").clear();
-    tx.objectStore("overrides").clear();
-  });
+  write([...STORES], (tx) => { for (const name of STORES) tx.objectStore(name).clear(); });
 
-export interface Backup { app: typeof NAME; version: 1; statements: Statement[]; overrides: Overrides }
+export interface Backup extends Data { app: typeof NAME; version: 2 }
 
 export async function makeBackup(): Promise<Backup> {
-  return { app: NAME, version: 1, ...(await loadAll()) };
+  return { app: NAME, version: 2, ...(await loadAll()) };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -88,6 +110,27 @@ function isStatement(v: unknown): v is Statement {
   );
 }
 
+const isOneOf = (list: readonly unknown[], v: unknown) => list.includes(v);
+
+function isDebitStatement(v: unknown): v is DebitStatement {
+  return (
+    isObject(v) && typeof v.id === "string" && typeof v.account === "string" && (v.own === null || typeof v.own === "string") &&
+    isDate(v.periodStart) && isDate(v.periodEnd) && numbers(v, ["opening", "closing", "setAside"]) && Array.isArray(v.mismatches) &&
+    Array.isArray(v.movements) &&
+    v.movements.every((m) => isObject(m) && isDate(m.date) && typeof m.description === "string" && typeof m.concept === "string" &&
+      (m.who === null || typeof m.who === "string") && numbers(m, ["amount"]))
+  );
+}
+
+const isCommitment = (v: unknown): v is Commitment =>
+  isObject(v) && typeof v.id === "string" && typeof v.name === "string" && typeof v.approximate === "boolean" &&
+  isOneOf(["expense", "loan"], v.kind) && isOneOf(CATEGORIES, v.category) && isOneOf(EVERY, v.every) && isOneOf(VIA, v.via) &&
+  isDate(v.next) && (v.end === null || isDate(v.end)) && numbers(v, ["amount"]) && (v.amount as number) > 0;
+
+const isRule = (v: unknown): v is Rule =>
+  isObject(v) && isOneOf(RULE_KINDS, v.kind) && (v.category === undefined || isOneOf(CATEGORIES, v.category)) &&
+  (v.commitment === undefined || typeof v.commitment === "string");
+
 /** Checks a backup file completely before anything is saved. */
 export function parseBackup(text: string): Backup | null {
   let data: unknown;
@@ -96,15 +139,20 @@ export function parseBackup(text: string): Backup | null {
   } catch {
     return null;
   }
-  if (!isObject(data) || data.app !== NAME || data.version !== 1) return null;
+  if (!isObject(data) || data.app !== NAME || (data.version !== 1 && data.version !== 2)) return null;
   if (!Array.isArray(data.statements) || !data.statements.every(isStatement)) return null;
   if (!isObject(data.overrides)) return null;
   if (!Object.values(data.overrides).every((c) => (CATEGORIES as readonly unknown[]).includes(c))) return null;
-  return data as unknown as Backup;
+  // Backups made before debit accounts existed do not have these.
+  const { debits = [], commitments = [], rules = {} } = data;
+  if (!Array.isArray(debits) || !debits.every(isDebitStatement)) return null;
+  if (!Array.isArray(commitments) || !commitments.every(isCommitment)) return null;
+  if (!isObject(rules) || !Object.values(rules).every(isRule)) return null;
+  return { app: NAME, version: 2, statements: data.statements, overrides: data.overrides as Data["overrides"], debits, commitments, rules: rules as Data["rules"] };
 }
 
 export const restoreBackup = (b: Backup) =>
-  write(["statements", "overrides"], (tx) => {
-    for (const s of b.statements) tx.objectStore("statements").put(s);
-    for (const [m, c] of Object.entries(b.overrides)) tx.objectStore("overrides").put(c, m);
+  write([...STORES], (tx) => {
+    for (const name of ["statements", "debits", "commitments"] as const) for (const v of b[name]) tx.objectStore(name).put(v);
+    for (const name of ["overrides", "rules"] as const) for (const [k, v] of Object.entries(b[name])) tx.objectStore(name).put(v, k);
   });

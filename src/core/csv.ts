@@ -1,4 +1,4 @@
-import type { Line } from "./analyze";
+export interface CsvLine { date: string; description: string; amount: number; counts: boolean }
 
 const cell = (value: string): string => {
   // A leading = + - or @ would run as a formula when opened in a spreadsheet.
@@ -6,7 +6,7 @@ const cell = (value: string): string => {
   return `"${safe.replace(/"/g, '""')}"`;
 };
 
-export function toCsv(header: string[], lines: Line[], categoryName: (l: Line) => string, yes: string, no: string): string {
+export function toCsv<L extends CsvLine>(header: string[], lines: L[], categoryName: (l: L) => string, yes: string, no: string): string {
   const rows = lines.map((l) =>
     [cell(l.date), cell(l.description), cell(categoryName(l)), (l.amount / 100).toFixed(2), cell(l.counts ? yes : no)].join(","),
   );

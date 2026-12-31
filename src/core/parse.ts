@@ -9,7 +9,7 @@ export class ParseError extends Error {
   }
 }
 
-const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+export const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const DATE = String.raw`\d{2}-[a-z]{3}-\d{4}`;
 const MONEY = String.raw`\$ ?[\d,]+\.\d{2}`;
 

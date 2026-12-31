@@ -1,12 +1,13 @@
 export const CATEGORIES = [
   "groceries", "restaurants", "fuel", "transport", "utilities", "subscriptions", "shopping",
-  "health", "travel", "entertainment", "education", "home", "loans", "deferred", "fees", "other",
+  "health", "travel", "entertainment", "education", "home", "housing", "family", "taxes", "cash",
+  "loans", "cards", "deferred", "fees", "other",
   "uncategorised",
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 /** Categories a person can choose; the rest are assigned from the kind of charge. */
-export const CHOOSABLE = CATEGORIES.filter((c) => !["loans", "deferred", "fees", "uncategorised"].includes(c));
+export const CHOOSABLE = CATEGORIES.filter((c) => !["loans", "cards", "deferred", "fees", "uncategorised"].includes(c));
 
 /** Common merchants and words in Mexico. Order matters: the first match wins. */
 const RULES: [Category, RegExp][] = [
@@ -19,6 +20,8 @@ const RULES: [Category, RegExp][] = [
   ["utilities", /\b(CFE|TELCEL|TELMEX|ATT|AT&T|MOVISTAR|TOTAL ?PLAY|IZZI|MEGACABLE|SKY|NATURGY|AGUA|BAIT)\b/],
   ["health", /FARMACIA|\bFARM\b|BENAVIDES|GUADALAJARA|SAN PABLO|DEL AHORRO|HOSPITAL|CLINICA|DENTAL|DENTISTA|LABORATORIO|MEDIC[AO]|OPTICA|\bGYM\b|SMART ?FIT/],
   ["entertainment", /STEAM|EPIC GAMES|PLAYSTATION|NINTENDO|XBOX|NVIDIA|CINEPOLIS|CINEMEX|TICKETMASTER|\bBOLETIA\b/],
+  ["housing", /\bRENTA\b(?! (DE )?AUTO)|HIPOTECA/],
+  ["taxes", /\bSAT\b|\bPREDIAL\b|TENENCIA/],
   ["home", /HOME DEPOT|IKEA|SODIMAC|FERRETERIA|MUEBLE|CONSTRURAMA/],
   ["education", /UNIVERSIDAD|COLEGIO|ESCUELA|UDEMY|COURSERA|PLATZI|LIBRERIA|GANDHI/],
   ["shopping", /AMAZON|MERCADO ?(LIBRE|PAGO)|LIVERPOOL|PALACIO DE HIERRO|SEARS|SUBURBIA|COPPEL|ELEKTRA|SHEIN|TEMU|ALIEXPRESS|ZARA|H&M|C ?& ?A|MINISO|BEST BUY|SANBORNS|\bBOUT(IQUE)?\b|DECATHLON|INNOVASPORT|EBAY/],

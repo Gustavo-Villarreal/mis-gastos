@@ -9,10 +9,10 @@ export const GROUPS = {
   food: ["groceries", "restaurants"],
   travel: ["fuel", "transport", "travel"],
   leisure: ["shopping", "entertainment", "subscriptions"],
-  home: ["utilities", "home"],
+  home: ["housing", "utilities", "home"],
   care: ["health", "education"],
-  debt: ["loans", "deferred", "fees"],
-  rest: ["other", "uncategorised"],
+  debt: ["loans", "cards", "deferred", "fees"],
+  rest: ["family", "taxes", "cash", "other", "uncategorised"],
 } satisfies Record<string, Category[]>;
 export type GroupKey = keyof typeof GROUPS;
 
@@ -22,7 +22,7 @@ export interface GroupTotal {
   categories: Digest["categories"];
 }
 
-export function groupTotals(d: Digest): GroupTotal[] {
+export function groupTotals(d: Pick<Digest, "categories">): GroupTotal[] {
   return (Object.keys(GROUPS) as GroupKey[])
     .map((key) => {
       const categories = d.categories.filter((c) => (GROUPS[key] as Category[]).includes(c.key));
@@ -115,7 +115,7 @@ export function quickStats(st: Statement, d: Digest): Stats {
 
 const RECURRING: Category[] = ["utilities", "subscriptions"];
 /** Everyday spending is expected to repeat however large a single purchase is. */
-const EVERYDAY: Category[] = [...RECURRING, "groceries", "restaurants", "fuel"];
+export const EVERYDAY: Category[] = [...RECURRING, "groceries", "restaurants", "fuel"];
 
 export interface Forecast {
   /** Known: instalments and loan payments already agreed. */

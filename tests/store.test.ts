@@ -9,7 +9,8 @@ const st = parseStatement(fakeRows());
 const good = { app: "bank-statement-digest", version: 1, statements: [st], overrides: { "TIENDA A": "home" } };
 
 describe("parseBackup", () => {
-  it("accepts its own format", () => expect(parseBackup(JSON.stringify(good))).toEqual(good));
+  it("upgrades the old format", () =>
+    expect(parseBackup(JSON.stringify(good))).toEqual({ ...good, version: 2, debits: [], commitments: [], rules: {} }));
   it.each([
     ["not JSON", "hola"],
     ["another app", JSON.stringify({ ...good, app: "x" })],

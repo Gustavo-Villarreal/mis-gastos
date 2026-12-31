@@ -1,5 +1,6 @@
 import type { MonthDue } from "../core/analyze";
 import type { DayPoint, GroupTotal } from "../core/insights";
+import type { MonthTotals } from "../core/trends";
 import type { Plan } from "../core/types";
 import { compact, day, h, money, month, monthTick, svg } from "./dom";
 import { t } from "./es";
@@ -104,4 +105,38 @@ export function staircase(all: MonthDue[], planName: (p: Plan) => string): Node 
     h("div", { class: "legend" }, h("span", { class: "key" }, t.continues), h("span", { class: "key ends" }, t.endsThen)),
     h("div", { class: "stairs" }, ...buttons),
     detail);
+}
+
+/** Money in (wide, pale) behind money out (narrow, strong), month by month. */
+export function flowChart(all: MonthTotals[], open: string): Node {
+  const months = all.slice(-12);
+  const max = Math.max(1, ...months.flatMap((m) => [m.income, m.spent]));
+  const detail = h("div", { class: "readout", "aria-live": "polite" });
+  const describe = (m: MonthTotals) => {
+    const kept = m.income - m.spent;
+    const result = m.income > 0 && !m.gaps.length ? `, ${kept >= 0 ? t.trends.kept(money(kept)) : t.trends.short(money(-kept))}` : "";
+    return `${t.trends.detail(money(m.income), money(m.spent))}${result}`;
+  };
+  const buttons = months.map((m, i) =>
+    h("button", { type: "button", class: `stair${m.gaps.length ? " partial" : ""}`, "aria-label": `${month(m.month)}: ${describe(m)}. ${m.gaps.length ? t.trends.partial : ""}`, onclick: () => select(i) },
+      h("span", { class: "flow-bars" },
+        h("span", { class: "flow-in", "--h": `${(m.income / max) * 100}%` }),
+        h("span", { class: "flow-out", "--h": `${(Math.max(0, m.spent) / max) * 100}%` })),
+      h("span", { class: "stair-tick" }, monthTick(m.month))));
+  const select = (index: number) => {
+    buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+    const m = months[index]!;
+    detail.replaceChildren(h("strong", {}, month(m.month)), h("span", {}, describe(m)), m.gaps.length ? h("span", { class: "muted" }, t.trends.partial) : "");
+  };
+  select(Math.max(0, months.findIndex((m) => m.month === open)));
+  return h("figure", { class: "card" },
+    h("div", { class: "legend" }, h("span", { class: "key before" }, t.trends.income), h("span", { class: "key" }, t.trends.spent)),
+    h("div", { class: "stairs" }, ...buttons), detail);
+}
+
+/** Tiny columns that show one category over the months; the text beside it has the numbers. */
+export function miniBars(values: number[]): Node {
+  const max = Math.max(1, ...values);
+  return h("span", { class: "mini", "aria-hidden": true },
+    ...values.map((v) => h("i", { "--h": `${Math.max(4, (Math.max(0, v) / max) * 100)}%` })));
 }

@@ -1,7 +1,7 @@
 import {
-  CalendarCheck, CalendarClock, CalendarDays, Car, ChartPie, CircleQuestionMark, createElement, CreditCard, Fuel,
-  Gamepad2, GraduationCap, HeartPulse, House, Landmark, List, Percent, Plane, Repeat, Settings, Shapes, ShoppingBag,
-  ShoppingCart, Store, Trophy, Utensils, Zap, type IconNode,
+  Banknote, CalendarClock, CalendarDays, Car, CircleQuestionMark, createElement, CreditCard, Fuel,
+  Gamepad2, GraduationCap, HeartPulse, House, KeyRound, Landmark, List, ArrowDownLeft, ArrowLeftRight, Percent, Plane, Receipt, Repeat, Settings, TrendingUp, Users, WalletCards, Shapes, ShoppingBag,
+  ShoppingCart, Sofa, Store, Trophy, Utensils, Zap, type IconNode,
 } from "lucide";
 import type { Category } from "../core/categories";
 
@@ -12,9 +12,10 @@ export const icon = (node: IconNode): SVGElement =>
 export const categoryIcon: Record<Category, IconNode> = {
   groceries: ShoppingCart, restaurants: Utensils, fuel: Fuel, transport: Car, utilities: Zap,
   subscriptions: Repeat, shopping: ShoppingBag, health: HeartPulse, travel: Plane, entertainment: Gamepad2,
-  education: GraduationCap, home: House, loans: Landmark, deferred: CalendarClock, fees: Percent,
+  education: GraduationCap, home: Sofa, housing: KeyRound, family: Users, taxes: Receipt, cash: Banknote, cards: WalletCards, loans: Landmark, deferred: CalendarClock, fees: Percent,
   other: Shapes, uncategorised: CircleQuestionMark,
 };
 
-export const tabIcon = { summary: ChartPie, plans: CalendarCheck, movements: List, settings: Settings };
+export const tabIcon = { home: House, trends: TrendingUp, fixed: Repeat, card: CreditCard, movements: List, settings: Settings };
+export const flowIcon = { income: ArrowDownLeft, moved: ArrowLeftRight };
 export const statIcon = { day: CalendarDays, biggest: Trophy, visited: Store, credit: CreditCard, fees: Percent, weekday: CalendarClock };
