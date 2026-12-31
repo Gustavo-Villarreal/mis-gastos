@@ -19,7 +19,7 @@ function data(food: number[], extra: Extra[] = [], income = 2000000): Data {
       movements: [move("01", "NOMINA", -income), move("02", "RENTA", 800000), move("10", "TACOS UNO", amount), ...(extra[i] ?? []).map(([d, a]) => move("15", d, a))],
     };
   });
-  return { statements: [], debits, overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [] };
+  return { statements: [], debits, overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [], yearHidden: false };
 }
 const months = (d: Data) => monthlyTotals(d, buildLedger(d));
 const find = <K extends Tip["kind"]>(d: Data, kind: K) => tips(d, months(d), TODAY).find((x) => x.kind === kind) as Extract<Tip, { kind: K }> | undefined;
@@ -92,6 +92,7 @@ it("finds highlights and how income is divided", () => {
 
 it("keeps limits and hidden tips in a backup, and rejects bad ones", () => {
   const good = { app: "bank-statement-digest", version: 2, statements: [], overrides: {}, budgets: { restaurants: { limit: 100000, since: "2025-01" } }, hidden: ["a"] };
-  expect(parseBackup(JSON.stringify(good))).toMatchObject({ budgets: good.budgets, hidden: ["a"] });
-  for (const bad of [{ budgets: { nope: { limit: 1, since: "2025-01" } } }, { budgets: { restaurants: { limit: -1, since: "2025-01" } } }, { budgets: { restaurants: 5 } }, { hidden: [1] }]) expect(parseBackup(JSON.stringify({ ...good, ...bad }))).toBeNull();
+  expect(parseBackup(JSON.stringify(good))).toMatchObject({ budgets: good.budgets, hidden: ["a"], yearHidden: false });
+  expect(parseBackup(JSON.stringify({ ...good, yearHidden: true }))).toMatchObject({ yearHidden: true });
+  for (const bad of [{ budgets: { nope: { limit: 1, since: "2025-01" } } }, { budgets: { restaurants: { limit: -1, since: "2025-01" } } }, { budgets: { restaurants: 5 } }, { hidden: [1] }, { yearHidden: "yes" }]) expect(parseBackup(JSON.stringify({ ...good, ...bad }))).toBeNull();
 });

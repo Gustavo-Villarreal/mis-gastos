@@ -52,13 +52,6 @@ export function yearsToTell(months: MonthTotals[]): string[] {
   return [...count].filter(([, n]) => n >= 2).map(([y]) => y).sort().reverse();
 }
 
-/** The year to offer on the first screen: only as it ends, and during the next January. */
-export function yearInSeason(months: MonthTotals[], today: string): string | null {
-  const y = Number(today.slice(0, 4));
-  const year = today.slice(5, 7) === "12" ? String(y) : today.slice(5, 7) === "01" ? String(y - 1) : null;
-  return year && yearsToTell(months).includes(year) ? year : null;
-}
-
 export function yearReview(data: Data, months: MonthTotals[], year: string): YearReview {
   const mine = months.filter((m) => m.month.startsWith(year));
   const complete = completeMonths(mine);

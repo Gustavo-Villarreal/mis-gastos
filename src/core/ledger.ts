@@ -26,6 +26,8 @@ export interface Data {
   budgets: Budgets;
   /** Tips the person closed. */
   hidden: string[];
+  /** The year in review is folded away in the trends. */
+  yearHidden: boolean;
 }
 
 export type EntryKind = RuleKind | "loan" | "fee" | "instalment" | "deferred" | "payment" | "full-price";

@@ -32,7 +32,7 @@ type Tab = keyof typeof t.tabs;
 type CardTab = keyof typeof t.cardTabs;
 const TABS: Tab[] = ["home", "trends", "fixed", "card", "movements"];
 
-let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [] };
+let data: Data = { statements: [], debits: [], overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [], yearHidden: false };
 let entries: Entry[] = [];
 let months: MonthTotals[] = [];
 let currentId = "";
@@ -226,6 +226,11 @@ const actions = {
     void change(() => store.saveHidden([...data.hidden.filter((x) => x.startsWith(now)), id]), "");
   },
   showHidden: () => void change(() => store.saveHidden([]), ""),
+  async toggleYear() {
+    await change(() => store.saveYearHidden(!data.yearHidden), "");
+    // Drawing again replaced the button that was in use.
+    document.querySelector<HTMLElement>("[data-year-toggle]")?.focus({ preventScroll: true });
+  },
   async updateRate() {
     say(t.incomes.updating, true);
     const rate = await fetchRate();
@@ -391,7 +396,7 @@ function render(): void {
     needsData ? [h("p", {}, t.empty.body), button(t.importPdf, startImport, "primary")]
     : tab === "settings" ? settingsView()
     : tab === "home" ? homeView(ctx, actions)
-    : tab === "trends" ? (trendTab === "tips" ? adviceView(ctx, actions) : trendTab === "budget" ? budgetView(ctx, actions) : trendsView(ctx))
+    : tab === "trends" ? (trendTab === "tips" ? adviceView(ctx, actions) : trendTab === "budget" ? budgetView(ctx, actions) : trendsView(ctx, actions))
     : tab === "fixed" ? (planTab === "in" ? incomeView(ctx, actions) : fixedView(ctx, actions))
     : tab === "card" ? cardView(data.statements.find((s) => s.id === currentId))
     // The debit account already shows the payment to the card.

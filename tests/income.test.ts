@@ -18,7 +18,7 @@ const payback: Income = {
 };
 const into = (date: string, who: string, amount: number, concept = "x"): DebitMovement => ({ date, description: "SPEI RECIBIDO", concept, who, amount: -amount });
 const base: Data = {
-  statements: [], overrides: {}, rules: {}, commitments: [], incomes: [payback], rate, budgets: {}, hidden: [],
+  statements: [], overrides: {}, rules: {}, commitments: [], incomes: [payback], rate, budgets: {}, hidden: [], yearHidden: false,
   debits: [{
     id: "d", account: "Cuenta", own: null, periodStart: "2025-01-01", periodEnd: "2025-01-31", opening: 0, closing: 0, setAside: 0, mismatches: [],
     movements: [

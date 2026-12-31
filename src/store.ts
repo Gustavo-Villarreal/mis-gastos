@@ -63,7 +63,7 @@ export async function loadAll(): Promise<Data> {
   debits.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   // Statements read by an older version benefit from newer rules too.
   return { statements: statements.map(settle), debits: withoutCopies(debits), commitments, incomes, overrides, rules, rate: (settings.rate as Rate | undefined) ?? null,
-    budgets: (settings.budgets as Data["budgets"] | undefined) ?? {}, hidden: (settings.hidden as string[] | undefined) ?? [] };
+    budgets: (settings.budgets as Data["budgets"] | undefined) ?? {}, hidden: (settings.hidden as string[] | undefined) ?? [], yearHidden: settings.yearHidden === true };
 }
 
 const put = (name: Store) => (value: unknown, key?: string) => write([name], (tx) => void tx.objectStore(name).put(value, key));
@@ -81,6 +81,7 @@ export const saveIncome = (i: Income) => put("incomes")(i);
 export const saveRate = (r: Rate) => put("settings")(r, "rate");
 export const saveBudgets = (b: Data["budgets"]) => put("settings")(b, "budgets");
 export const saveHidden = (ids: string[]) => put("settings")(ids, "hidden");
+export const saveYearHidden = (v: boolean) => put("settings")(v, "yearHidden");
 
 /** Remove a fixed expense or expected income and everything that pointed to it. */
 export async function deletePlanned(from: "commitments" | "incomes", id: string): Promise<void> {
@@ -165,13 +166,13 @@ export function parseBackup(text: string): Backup | null {
   if (!isObject(data.overrides)) return null;
   if (!Object.values(data.overrides).every((c) => (CATEGORIES as readonly unknown[]).includes(c))) return null;
   // Backups made before debit accounts existed do not have these.
-  const { debits = [], commitments = [], rules = {}, incomes = [], rate = null, budgets = {}, hidden = [] } = data;
+  const { debits = [], commitments = [], rules = {}, incomes = [], rate = null, budgets = {}, hidden = [], yearHidden = false } = data;
   if (!Array.isArray(debits) || !debits.every(isDebitStatement)) return null;
   if (!Array.isArray(commitments) || !commitments.every(isCommitment)) return null;
   if (!Array.isArray(incomes) || !incomes.every(isIncome) || (rate !== null && !isRate(rate))) return null;
-  if (!isBudgets(budgets) || !Array.isArray(hidden) || !hidden.every((x) => typeof x === "string")) return null;
+  if (typeof yearHidden !== "boolean" || !isBudgets(budgets) || !Array.isArray(hidden) || !hidden.every((x) => typeof x === "string")) return null;
   if (!isObject(rules) || !Object.values(rules).every(isRule)) return null;
-  return { app: NAME, version: 2, statements: data.statements, overrides: data.overrides as Data["overrides"], debits, commitments, incomes, rate, budgets, hidden, rules: rules as Data["rules"] };
+  return { app: NAME, version: 2, statements: data.statements, overrides: data.overrides as Data["overrides"], debits, commitments, incomes, rate, budgets, hidden, yearHidden, rules: rules as Data["rules"] };
 }
 
 export const restoreBackup = (b: Backup) =>
@@ -180,5 +181,6 @@ export const restoreBackup = (b: Backup) =>
     if (b.rate) tx.objectStore("settings").put(b.rate, "rate");
     tx.objectStore("settings").put(b.budgets, "budgets");
     tx.objectStore("settings").put(b.hidden, "hidden");
+    tx.objectStore("settings").put(b.yearHidden, "yearHidden");
     for (const name of ["overrides", "rules"] as const) for (const [k, v] of Object.entries(b[name])) tx.objectStore(name).put(v, k);
   });

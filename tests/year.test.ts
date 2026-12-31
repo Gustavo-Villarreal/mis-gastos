@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildLedger, type Data } from "../src/core/ledger";
 import { monthlyTotals } from "../src/core/trends";
 import type { DebitMovement, DebitStatement, Plan, Statement } from "../src/core/types";
-import { yearInSeason, yearReview, yearsToTell } from "../src/core/year";
+import { yearReview, yearsToTell } from "../src/core/year";
 
 type Extra = [day: number, description: string, amount: number][];
 const days = [31, 28, 31, 30, 31, 30];
@@ -22,7 +22,7 @@ function data(extra: Extra[], plans: Plan[] = [], ends: number[] = days): Data {
     id: `c${k}`, card: "Tarjeta", periodStart: `2025-0${k}-01`, periodEnd: `2025-0${k}-28`, dueDate: null, minimumPayment: null, creditLimit: null,
     summary: { previousBalance: 0, regularCharges: 0, instalmentCapital: 0, interest: 0, fees: 0, tax: 0, credits: 0, payToAvoidInterest: 0 }, movements: [], plans, mismatches: [],
   })) : [];
-  return { statements, debits, overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [] };
+  return { statements, debits, overrides: {}, rules: {}, commitments: [], incomes: [], rate: null, budgets: {}, hidden: [], yearHidden: false };
 }
 const months = (d: Data) => monthlyTotals(d, buildLedger(d));
 const review = (d: Data) => yearReview(d, months(d), "2025");
@@ -88,9 +88,7 @@ it("does not join quiet days across a month that is missing", () => {
   expect(review(d).quiet!.days).toBeLessThan(31);
 });
 
-it("offers a year with two complete months, on the first screen only as it ends", () => {
-  const m = months(data([[], []]));
-  expect(yearsToTell(m)).toEqual(["2025"]);
+it("offers a year with two complete months", () => {
+  expect(yearsToTell(months(data([[], []])))).toEqual(["2025"]);
   expect(yearsToTell(months(data([[]])))).toEqual([]);
-  expect(["2025-11-30", "2025-12-01", "2026-01-31", "2026-02-01", "2026-12-31"].map((d) => yearInSeason(m, d))).toEqual([null, "2025", "2025", null, null]);
 });

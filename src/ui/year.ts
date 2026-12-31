@@ -1,9 +1,9 @@
-import { yearInSeason, yearReview, yearsToTell, type YearReview } from "../core/year";
+import { yearReview, yearsToTell, type YearReview } from "../core/year";
 import { day, h, longDay, month, pretty, rounded, svg } from "./dom";
 import { t } from "./es";
 import { categoryBadge, icon, uiIcon } from "./icons";
 import type { Ctx } from "./money";
-import { section, type Child } from "./views";
+import type { Child } from "./views";
 
 const s = t.year;
 const name = (iso: string) => month(iso).replace(/ de \d{4}$/, "");
@@ -189,14 +189,14 @@ function invite(c: Ctx, year: string): Node {
     h("span", {}, h("span", { class: "invite-title" }, s.title(year)), h("span", { class: "block" }, s.invite)));
 }
 
-/** On the first screen only in December and January. */
-export function seasonInvite(c: Ctx): Child {
-  const year = yearInSeason(c.months, c.today);
-  return year && invite(c, year);
-}
-
-/** Every year with enough months, always at hand in the trends. */
-export function yearsSection(c: Ctx): Child {
+/** Every year with enough months. The person can fold it away and bring it back here. */
+export function yearsSection(c: Ctx, toggle: () => void): Child {
   const years = yearsToTell(c.months);
-  return years.length > 0 && section(s.section, ...years.map((y) => invite(c, y)));
+  if (!years.length) return null;
+  const shown = !c.data.yearHidden;
+  const label = shown ? s.hide : s.show;
+  return h("section", {},
+    h("div", { class: "title centred" }, h("h2", {}, s.section),
+      h("button", { type: "button", class: "quiet flush-right", "aria-expanded": String(shown), "aria-label": `${label}: ${s.section}`, "data-year-toggle": true, onclick: toggle }, label)),
+    ...(shown ? years.map((y) => invite(c, y)) : []));
 }

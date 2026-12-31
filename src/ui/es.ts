@@ -182,7 +182,7 @@ export const t = {
     unseen: (names: string) => `Aún no aparecen en tus estados de cuenta: ${names}. Si ya los pagabas de otra forma, podrían estar contados dos veces.`,
   },
   year: {
-    title: (y: string) => `Tu ${y}`, section: "Tu año en resumen", invite: "Los meses, las compras y los momentos que se pierden en los promedios",
+    title: (y: string) => `Tu ${y}`, section: "Tu año en resumen", hide: "Ocultar", show: "Mostrar", invite: "Los meses, las compras y los momentos que se pierden en los promedios",
     petals: "Cada pétalo es un mes. Entre más largo, más gastaste.",
     coverage: (n: number, months: number) => `Aquí están tus ${n.toLocaleString("es-MX")} movimientos, con ${months} meses completos. Si agregas más estados de cuenta, esta historia se actualiza.`,
     spent: (y: string) => `En ${y} gastaste`, whereTo: "Se fue sobre todo en",
