@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { classify, digest, endingWithin, endMonth, schedule } from "../src/core/analyze";
+import { classify, digest, endingWithin, endMonth, schedule, settle } from "../src/core/analyze";
 import { guessCategory, merchantName } from "../src/core/categories";
 import { ParseError, parseStatement } from "../src/core/parse";
 import { readPdf } from "../src/core/pdf";
@@ -67,6 +67,50 @@ describe("spending", () => {
     expect(classify(m("SU PAGO GRACIAS", -100))).toBe("payment");
     const extra = { ...st, movements: [...st.movements, m("MERCADO PAGO", -700), m("ABONO POR TRASP.", -300)] };
     expect(digest(extra, {}).total).toBe(d.total - 1000);
+  });
+});
+
+describe("a balance moved to monthly payments", () => {
+  // 1,500.00 moved to three payments, with a 45.00 fee, under unknown names.
+  const swap: [string, string][] = [
+    ["+ $800.00", "+ $1,300.00"], ["+ $0.00", "+ $45.00"], ["- $1,000.00", "- $2,500.00"], ["$1,962.00", "$1,007.00"],
+    ["$5,099.00", "$6,099.00"], ["$3,150.00", "$5,150.00"], ["-$1,000.00", "-$2,500.00"],
+  ];
+  const row = (...texts: string[]) => ({ cells: texts.map((text, i) => ({ x: 35 + i * 90, text })), text: texts.join(" ") });
+  const rows = (fee = "$45.00") => [
+    ...fakeRows().map((r) => {
+      // The payment to the card itself keeps its amount.
+      const found = /PAGO TDC/.test(r.text) ? undefined : swap.find(([old]) => r.cells.some((c) => c.text === old));
+      return found ? row(...r.cells.map((c) => (c.text === found[0] ? found[1] : c.text))) : r;
+    }),
+    row("01-abr-2025", "ABONO POR TRASP. A PROMOC.", "$1,500.00", "$1,000.00", "$500.00", "1 de 3", "0.00%"),
+    row("01-abr-2025", "02-abr-2025", "ABONO POR TRASP. A PROMOC.", "- $1,500.00"),
+    row("01-abr-2025", "02-abr-2025", "TRASPASO RARO", "+ $1,500.00"),
+    row("01-abr-2025", "02-abr-2025", "CARGO RARO", "+ " + fee),
+    row("05-abr-2025", "06-abr-2025", "01 DE 03 ABONO POR TRASP.", "+ $500.00"),
+  ].map((r) => ({ ...r, cells: r.cells.map((c, k) => ({ ...c, x: fixedX(r.text, k, c.x) })) }));
+  // Summary amounts must stay inside the left-hand table.
+  const fixedX = (text: string, k: number, x: number) => (/^(Adeudo|Cargos|Monto|IVA|Pagos|PAGO PARA)/.test(text) ? (k === 0 ? 24 : k === 1 ? 199 : 321) : x);
+  const kind = (s: typeof st, name: string) => classify(s.movements.find((m) => m.description === name)!);
+
+  it("counts the monthly payment and the fee, not the full amount again", () => {
+    const moved = parseStatement(rows());
+    expect(moved.mismatches).toEqual([]);
+    expect([kind(moved, "TRASPASO RARO"), kind(moved, "CARGO RARO")]).toEqual(["full-price", "fee"]);
+    expect(digest(moved, {}).total).toBe(st.summary.payToAvoidInterest - 150000 + 50000 + 4500);
+  });
+  it("corrects a statement saved by an older version", () => {
+    const moved = parseStatement(rows());
+    const old = {
+      ...moved, movements: moved.movements.map(({ proven: _, ...m }) => m),
+      mismatches: [{ check: "charges" as const, printed: 515000, computed: 519500 }, { check: "regular" as const, printed: 110000, computed: 264500 }],
+    };
+    expect(settle(old)).toEqual(moved);
+  });
+  it("changes nothing when the totals are not explained exactly", () => {
+    const odd = parseStatement(rows("$46.00"));
+    expect(kind(odd, "TRASPASO RARO")).toBe("purchase");
+    expect(odd.mismatches.map((m) => m.check)).toEqual(["charges", "regular"]);
   });
 });
 

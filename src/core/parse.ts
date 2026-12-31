@@ -1,5 +1,5 @@
 import type { Mismatch, Movement, Plan, Row, Statement, Summary } from "./types";
-import { classify } from "./analyze";
+import { classify, settle } from "./analyze";
 
 export type ParseErrorCode = "not-bbva-card" | "unreadable";
 
@@ -133,7 +133,7 @@ export function parseStatement(rows: Row[]): Statement {
   const card = rows.map((r) => r.text.match(/^TARJETA ([A-ZÁÉÍÓÚÑ ]+?)(?: BBVA)?(?: \(|$| \$)/)).find((m) => m !== null);
   const cardName = card?.[1]?.trim() ?? "BBVA";
 
-  return {
+  return settle({
     id: `${cardName}|${periodEnd}`,
     card: cardName,
     periodStart: parseDate(period[1]!),
@@ -145,7 +145,7 @@ export function parseStatement(rows: Row[]): Statement {
     movements,
     plans,
     mismatches: reconcile(rows, summary, movements, plans),
-  };
+  });
 }
 
 /** Compare what was read with the totals the bank prints on the statement. */

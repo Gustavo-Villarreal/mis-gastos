@@ -1,4 +1,5 @@
 import { CATEGORIES, type Category } from "./core/categories";
+import { settle } from "./core/analyze";
 import { EVERY, VIA, type Commitment } from "./core/commitments";
 import { RULE_KINDS, withoutCopies, type Data, type Rule } from "./core/ledger";
 import type { DebitStatement, Statement } from "./core/types";
@@ -58,7 +59,8 @@ export async function loadAll(): Promise<Data> {
   ]);
   statements.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   debits.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
-  return { statements, debits: withoutCopies(debits), commitments, overrides, rules };
+  // Statements read by an older version benefit from newer rules too.
+  return { statements: statements.map(settle), debits: withoutCopies(debits), commitments, overrides, rules };
 }
 
 const put = (name: Store) => (value: unknown, key?: string) => write([name], (tx) => void tx.objectStore(name).put(value, key));

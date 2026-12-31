@@ -12,6 +12,8 @@ export interface Movement {
   /** Positive for charges, negative for payments and credits. */
   amount: number;
   digitalCard: boolean;
+  /** Set when the statement's own totals prove it is not a purchase. */
+  proven?: "full-price" | "fee";
   foreign?: { currency: string; amount: number };
 }
 

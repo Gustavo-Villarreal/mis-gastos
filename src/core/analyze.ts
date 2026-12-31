@@ -18,6 +18,7 @@ const FEE = /^\*? ?(INTERES|IVA\b|COMISION|ANUALIDAD|GASTOS? DE COBRANZA)/i;
 const CARD_PAYMENT = /^(SU |BMOVIL\.? ?|BNET\.? ?)?PAGO\b|PAGO (TDC|TARJETA|INTERBANCARIO)|^SPEI\b/i;
 
 export function classify(m: Movement): Kind {
+  if (m.proven) return m.proven;
   const text = m.description;
   if (DEFERRED.test(text)) return "deferred";
   if (m.amount < 0) return CARD_PAYMENT.test(text) ? "payment" : "refund";
@@ -25,6 +26,47 @@ export function classify(m: Movement): Kind {
   if (/ A \d{1,2} MESES\b/i.test(text)) return "full-price";
   if (FEE.test(text)) return "fee";
   return "purchase";
+}
+
+/**
+ * Recognise charges that only look like purchases. When BBVA moves a balance to
+ * monthly payments it lists the full amount again, plus a fee, under names that
+ * vary. They are accepted only if they explain the printed total exactly.
+ */
+export function settle(st: Statement): Statement {
+  const movements: Movement[] = st.movements.map(({ proven: _, ...m }) => m);
+  const day = (iso: string) => Date.parse(iso) / 86_400_000;
+  const purchases = movements.filter((m) => classify(m) === "purchase");
+  const excess = purchases.reduce((a, m) => a + m.amount, 0) - st.summary.regularCharges;
+  if (excess > 0) {
+    const plans = [...st.plans];
+    const candidates: { m: Movement; as: "full-price" | "fee" }[] = [];
+    for (const m of purchases) {
+      const plan = plans.findIndex((p) => p.original === m.amount && Math.abs(day(p.date) - day(m.date)) <= 7);
+      if (plan >= 0) {
+        plans.splice(plan, 1);
+        candidates.push({ m, as: "full-price" });
+      } else if (m.amount === st.summary.fees) candidates.push({ m, as: "fee" });
+    }
+    for (const c of addingTo(candidates, excess) ?? []) c.m.proven = c.as;
+  }
+  const regular = movements.filter((m) => classify(m) === "purchase").reduce((a, m) => a + m.amount, 0);
+  return {
+    ...st, movements,
+    mismatches: st.mismatches.filter((x) =>
+      x.check === "regular" ? regular !== x.printed
+      // BBVA leaves that fee out of "Total cargos".
+      : x.check === "charges" ? !(st.summary.fees > 0 && x.computed - x.printed === st.summary.fees) : true),
+  };
+}
+
+/** The first group of items whose amounts add up to the target. */
+function addingTo<T extends { m: Movement }>(items: T[], target: number): T[] | null {
+  if (target === 0) return [];
+  if (target < 0 || !items.length) return null;
+  const [first, ...rest] = items as [T, ...T[]];
+  const others = addingTo(rest.slice(0, 12), target - first.m.amount);
+  return others ? [first, ...others] : addingTo(rest.slice(0, 12), target);
 }
 
 export interface Line extends Movement {
