@@ -74,6 +74,30 @@ PATTERNS = {
 }
 
 
+# --- Debit statements: transfers name other people, who are not in terms.txt.
+# Inside transfers only these words survive; everything else is blacked out.
+# Words that are also given names or surnames (Luz, Paz...) must stay out.
+TRANSFER_WORDS = set(
+    "spei enviado enviada recibido recibida transferencia traspaso traspasos deposito retiro cajero "
+    "automatico sin tarjeta efectivo pago pagos cuenta cuentas de del a al la el en por con y tercero "
+    "terceros propia propias propio credito debito tdc tdd nomina prestamo prestamos hipoteca hipotecario "
+    "credinomina automotriz domiciliacion domiciliado cargo abono cheque comision comisiones iva interes "
+    "intereses devolucion referencia ref aut folio clave rastreo concepto bnet bmovil dimo codi practicaja "
+    "ventanilla corresponsal renta mensualidad colegiatura servicio servicios seguro ahorro inversion "
+    "apartado apartados saldo oper liq cod descripcion cargos abonos operacion liquidacion fecha "
+    "bbva bancomer banamex citibanamex santander banorte hsbc scotiabank inbursa azteca bancoppel "
+    "banregio afirme bajio banbajio bansi multiva mifel invex banjercito klar nu stori ual uala hey stp "
+    "spin oxxo mercado mxn mn pesos".split()
+)
+SHORT_DATE = rf"\d{{2}}/{MONTH}"
+MOVEMENT_ROW = re.compile(rf"^\s*{SHORT_DATE}\b", re.I)
+TWO_DATES = re.compile(rf"^\s*{SHORT_DATE}\s+{SHORT_DATE}\b", re.I)
+TRANSFER_ROW = re.compile(
+    r"spei|transfer|traspaso|tercero|enviad|recibid|deposito|nomina|cheque|retiro|prestamo|dimo|codi\b|abono", re.I
+)
+AMOUNT = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})*\.\d{2}(?!\d)|(?<![\d.,])\d+\.\d{2}(?!\d)")
+
+
 class ScrubError(Exception):
     """A problem whose message is safe to show on screen."""
 
@@ -198,6 +222,73 @@ def find_patterns(lines) -> dict[str, set[tuple[int, int]]]:
     return hits
 
 
+def visual_rows(lines) -> list[list[int]]:
+    """Group line numbers that sit at the same height, top to bottom."""
+    middle = lambda li: (lines[li][0][1][1] + lines[li][0][1][3]) / 2
+    rows: list[list[int]] = []
+    for li in sorted(range(len(lines)), key=middle):
+        if rows and abs(middle(rows[-1][0]) - middle(li)) <= 3:
+            rows[-1].append(li)
+        else:
+            rows.append([li])
+    for row in rows:
+        row.sort(key=lambda li: lines[li][0][1][0])
+    return rows
+
+
+def line_text(line) -> str:
+    return "".join(ch if len(ch) == 1 else " " for ch, _ in line)
+
+
+def row_text(lines, row) -> str:
+    return " ".join(line_text(lines[li]).strip() for li in row)
+
+
+def statement_kind(doc) -> str:
+    """'credit' or 'debit'. Any other layout is refused rather than half scrubbed."""
+    credit = debit = False
+    for page in doc:
+        lines = page_lines(page)
+        texts = [row_text(lines, row) for row in visual_rows(lines)]
+        credit |= any("desglosedemovimientos" in norm(t) for t in texts)
+        debit |= any(TWO_DATES.match(t) for t in texts)
+    if credit == debit:
+        raise ScrubError("this statement's layout is not recognised, so it can't be scrubbed safely yet.")
+    return "credit" if credit else "debit"
+
+
+def find_transfer_details(lines) -> dict[str, set[tuple[int, int]]]:
+    """In a debit statement's movements, everything that isn't known to be safe."""
+    rows = visual_rows(lines)
+    texts = [row_text(lines, row) for row in rows]
+    header = next((i for i, t in enumerate(texts) if re.search(r"\bOPER\b.*\bLIQ\b", t, re.I)), None)
+    if header is None and not any(MOVEMENT_ROW.match(t) for t in texts):
+        return {}
+    hits: set[tuple[int, int]] = set()
+    for i in range(0 if header is None else header + 1, len(rows)):
+        if re.search(r"total\s+(de\s+movimientos|importe)", texts[i], re.I):
+            break
+        # A purchase keeps its merchant. Extra lines and transfers do not get
+        # the benefit of the doubt.
+        if MOVEMENT_ROW.match(texts[i]) and not TRANSFER_ROW.search(texts[i]):
+            continue
+        for li in rows[i]:
+            text = line_text(lines[li])
+            safe = [m.span() for p in (AMOUNT, re.compile(SHORT_DATE, re.I), DATE) for m in p.finditer(text)]
+            for m in re.finditer(r"[^\W_]+", text):
+                if any(a <= m.start() and m.end() <= b for a, b in safe) or norm(m.group()) in TRANSFER_WORDS:
+                    continue
+                hits.update((li, ci) for ci in range(m.start(), m.end()))
+    return {"transfer detail": hits} if hits else {}
+
+
+def find_private(lines, kind: str) -> dict[str, set[tuple[int, int]]]:
+    hits = find_patterns(lines)
+    if kind == "debit":
+        hits.update(find_transfer_details(lines))
+    return hits
+
+
 def merge_runs(lines, marked) -> list[tuple[int, int, int]]:
     """Join matches on a line that have only spaces or punctuation between them."""
     runs: list[tuple[int, int, int]] = []
@@ -228,9 +319,12 @@ def open_pdf(path: Path, label: str):
     return doc
 
 
-def scrub(src: Path, dst: Path, terms: list[Term], label: str) -> set[int]:
-    """Write a scrubbed copy. Returns the terms.txt lines that were found."""
+def scrub(src: Path, dst: Path, terms: list[Term], label: str) -> tuple[set[int], str]:
+    """Write a scrubbed copy. Returns the terms.txt lines found and the statement kind."""
     doc = open_pdf(src, label)
+    if not any(page.get_text().strip() for page in doc):
+        raise ScrubError(f"{label}: no readable text (scanned?). Not supported.")
+    kind = statement_kind(doc)
     found: set[int] = set()
     counts: dict[str, int] = {}
 
@@ -255,7 +349,7 @@ def scrub(src: Path, dst: Path, terms: list[Term], label: str) -> set[int]:
         )
 
         term_hits = find_terms(lines, terms)
-        pattern_hits = find_patterns(lines)
+        pattern_hits = find_private(lines, kind)
         found |= term_hits.keys()
         for name, where in pattern_hits.items():
             counts[name] = counts.get(name, 0) + len({li for li, _ in where})
@@ -299,7 +393,7 @@ def scrub(src: Path, dst: Path, terms: list[Term], label: str) -> set[int]:
     if counts:
         summary = ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
         print(f"  Also removed automatically: {summary}")
-    return found
+    return found, kind
 
 
 # ------------------------------------------------------------------ checking
@@ -326,7 +420,7 @@ def raw_views(doc):
                 yield blob.decode("utf-16-be", "ignore")
 
 
-def check(path: Path, terms: list[Term]) -> list[str]:
+def check(path: Path, terms: list[Term], kind: str) -> list[str]:
     """Return the problems found in a scrubbed PDF. Empty means it passed."""
     problems: list[str] = []
     doc = pymupdf.open(path)
@@ -335,7 +429,7 @@ def check(path: Path, terms: list[Term]) -> list[str]:
         n = page.number + 1
         lines = page_lines(page)
         problems += [f"page {n}: terms.txt line {k} still present" for k in find_terms(lines, terms)]
-        problems += [f"page {n}: {k} still present" for k in find_patterns(lines)]
+        problems += [f"page {n}: {k} still present" for k in find_private(lines, kind)]
         if page.get_images(full=True):
             problems.append(f"page {n}: contains images")
         if page.first_annot or page.first_widget or page.get_links():
@@ -405,13 +499,15 @@ def cmd_run(private: Path) -> int:
 
     failed = False
     found: set[int] = set()
+    kinds: dict[str, int] = {}
     for i, src in enumerate(sources, 1):
-        label = f"sample-{i}"
+        label = f"statement {i} of {len(sources)}"
         print(f"{label}:")
-        tmp = out / f"{label}.unchecked"
+        tmp = out / f"sample-{i}.unchecked"
         try:
-            found |= scrub(src, tmp, terms, label)
-            problems = check(tmp, terms)
+            hits, kind = scrub(src, tmp, terms, label)
+            found |= hits
+            problems = check(tmp, terms, kind)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
@@ -422,10 +518,11 @@ def cmd_run(private: Path) -> int:
             for p in problems:
                 print(f"    - {p}")
             continue
-        final = out / f"{label}.pdf"
-        tmp.replace(final)
-        write_review(final, out / f"{label}-remaining-text.txt")
-        print("  PASS - none of your terms or the known ID patterns remain")
+        kinds[kind] = kinds.get(kind, 0) + 1
+        name = f"sample-{kind}-{kinds[kind]}"
+        tmp.replace(out / f"{name}.pdf")
+        write_review(out / f"{name}.pdf", out / f"{name}-remaining-text.txt")
+        print(f"  {name}: PASS - none of your terms or the known ID patterns remain")
 
     missing = [t.line_no for t in terms if t.line_no not in found]
     if missing:
@@ -443,7 +540,7 @@ def cmd_approve(private: Path) -> int:
     if not files:
         raise ScrubError("Nothing to approve. Use 'run' first.")
     for f in files:
-        if check(f, terms):
+        if check(f, terms, f.stem.split("-")[1]):
             raise ScrubError(f"{f.stem} no longer passes. Use 'run' again.")
     print(f"{len(files)} file(s) pass. Approving copies them to the project, where Claude can read them.")
     if input("Have you read all the remaining text yourself? Type YES to approve: ").strip() != "YES":

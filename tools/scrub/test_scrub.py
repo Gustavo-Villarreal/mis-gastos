@@ -30,6 +30,7 @@ def make_statement(path, password=None):
         page.insert_text((x, y), text, fontsize=9, **kw)
         y += 12
 
+    put("DESGLOSE DE MOVIMIENTOS")
     put(NAME)
     put("PRUEBA FICTICIO JOSE ANGEL")  # reordered, no accents
     put("Calle Inventada 742, Colonia Imaginaria, C.P. 01234")
@@ -78,7 +79,7 @@ def private(tmp_path):
 def test_scrubs_everything_and_keeps_transactions(private, capsys):
     make_statement(private / "raw" / "Jose Prueba.pdf")
     assert scrub.cmd_run(private) == 0
-    text = (private / "out" / "sample-1-remaining-text.txt").read_text(encoding="utf-8")
+    text = (private / "out" / "sample-credit-1-remaining-text.txt").read_text(encoding="utf-8")
     for keep in KEEP:
         assert keep in text
     flat = scrub.norm(text)
@@ -86,13 +87,13 @@ def test_scrubs_everything_and_keeps_transactions(private, capsys):
                  "56789", "example", "5512", "123e4567", "avgsbg8", "00987654321"):
         assert gone not in flat, gone
 
-    doc = pymupdf.open(private / "out" / "sample-1.pdf")
+    doc = pymupdf.open(private / "out" / "sample-credit-1.pdf")
     assert not doc[0].get_images() and not doc.embfile_count() and not doc.get_toc()
     # The image and QR area is empty, and the name is one bar, not one per letter.
     bars = [d["rect"] for d in doc[0].get_drawings()]
     assert not any(r.intersects((395, 36, 445, 39)) or r.intersects((395, 100, 445, 140))
                    and r.x0 >= 395 for r in bars)
-    assert len([r for r in bars if r.y0 < 40 < r.y1]) == 1
+    assert len([r for r in bars if r.y0 < 52 < r.y1]) == 1
     printed = capsys.readouterr().out
     assert "[8] were never found" in printed
     for secret in ("Jose", "PRUEBA", "9010", "PUFJ"):
@@ -113,7 +114,7 @@ def test_bbva_specific_patterns(text, hidden):
 def test_checker_rejects_unscrubbed_file(private):
     src = private / "raw" / "a.pdf"
     make_statement(src)
-    problems = "\n".join(scrub.check(src, scrub.load_terms(private)))
+    problems = "\n".join(scrub.check(src, scrub.load_terms(private), "credit"))
     for expected in ("line 1 still", "RFC", "images", "annotations", "metadata is not",
                      "XMP", "attachments", "bookmarks", "raw PDF data", "second reader"):
         assert expected in problems, expected
@@ -130,7 +131,7 @@ def test_password(private, monkeypatch):
     make_statement(private / "raw" / "a.pdf", password="fake-pw")
     monkeypatch.setattr(scrub.getpass, "getpass", lambda _: "fake-pw")
     assert scrub.cmd_run(private) == 0
-    assert not pymupdf.open(private / "out" / "sample-1.pdf").needs_pass
+    assert not pymupdf.open(private / "out" / "sample-credit-1.pdf").needs_pass
 
 
 def test_scanned_page_is_refused(private):
@@ -157,4 +158,53 @@ def test_approve_needs_explicit_yes(private, monkeypatch, tmp_path):
     assert not (tmp_path / "samples").exists()
     monkeypatch.setattr("builtins.input", lambda _: "YES")
     assert scrub.cmd_approve(private) == 0
-    assert (tmp_path / "samples" / "sample-1.pdf").exists()
+    assert (tmp_path / "samples" / "sample-credit-1.pdf").exists()
+
+
+def make_debit(path, rows=True):
+    doc = pymupdf.open()
+    page = doc.new_page()
+    def put(y, *cells):
+        for x, text in cells:
+            page.insert_text((x, y), text, fontsize=8)
+    put(40, (40, NAME), (300, "No. de Cuenta 0123456789"))
+    put(60, (40, "Detalle de Movimientos Realizados"))
+    if rows:
+        put(80, (40, "OPER"), (80, "LIQ"), (120, "DESCRIPCION"), (380, "CARGOS"), (440, "ABONOS"), (500, "SALDO"))
+        put(100, (40, "03/MAR"), (80, "03/MAR"), (120, "SPEI ENVIADO BANORTE"), (380, "1,500.00"), (500, "8,500.00"))
+        put(110, (120, "0030325 renta depa Maria Inventada"))
+        put(120, (120, "00072180001112223334"))
+        put(130, (120, "MARIA INVENTADA LUZ"))
+        put(150, (40, "04/MAR"), (80, "04/MAR"), (120, "OXXO REFORMA"), (380, "85.50"))
+        put(160, (120, "RFC: CCO8605231N4 AUT: 123456"))
+        put(180, (40, "05/MAR"), (80, "06/MAR"), (120, "PAGO CUENTA DE TERCERO PEDRO"), (440, "2,000.00"))
+        put(190, (120, "BNET 0123456789 tacos con Pedro"))
+        put(210, (40, "06/MAR"), (80, "06/MAR"), (120, "PAGO TARJETA DE CREDITO"), (380, "3,000.00"))
+        put(230, (40, "Total de Movimientos"))
+        put(250, (40, "Le informamos que puede consultar"))
+    doc.save(path)
+    doc.close()
+
+
+def test_debit_hides_other_people(private):
+    make_debit(private / "raw" / "d.pdf")
+    assert scrub.cmd_run(private) == 0
+    text = (private / "out" / "sample-debit-1-remaining-text.txt").read_text(encoding="utf-8")
+    for keep in ("03/MAR", "SPEI ENVIADO BANORTE", "1,500.00", "8,500.00", "OXXO REFORMA", "85.50", "2,000.00",
+                 "PAGO CUENTA DE TERCERO", "PAGO TARJETA DE CREDITO", "Total de Movimientos", "Le informamos"):
+        assert keep in text, keep
+    for gone in ("maria", "inventada", "luz", "pedro", "tacos", "depa", "0072180", "0123456789", "123456", "0030325"):
+        assert gone not in scrub.norm(text), gone
+
+
+def test_checker_rejects_debit_with_names(private):
+    make_debit(private / "raw" / "d.pdf")
+    problems = scrub.check(private / "raw" / "d.pdf", [], "debit")
+    assert any("transfer detail" in p for p in problems)
+
+
+def test_unknown_layout_is_refused(private):
+    make_debit(private / "raw" / "d.pdf", rows=False)
+    with pytest.raises(scrub.ScrubError, match="not recognised"):
+        scrub.cmd_run(private)
+    assert not list((private / "out").iterdir())
