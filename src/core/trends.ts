@@ -10,6 +10,8 @@ export interface Gap { account: string; from: string; to: string }
 export interface MonthTotals {
   month: string;
   income: number;
+  /** Money in that nobody has confirmed as income. */
+  unconfirmed: number;
   spent: number;
   debt: number;
   /** Paid to cards whose purchases are already counted. */
@@ -79,6 +81,7 @@ export function monthlyTotals(data: Data, entries: Entry[]): MonthTotals[] {
     }
     return {
       month, entries: mine, spent: sum(out), income: -sum(mine.filter((e) => e.counts === "in")),
+      unconfirmed: -sum(mine.filter((e) => e.kind === "deposit")),
       debt: sum(out.filter(isDebt)), cardPayments: sum(mine.filter((e) => e.kind === "card")),
       categories: [...groups.values()].sort((a, b) => b.amount - a.amount), gaps: gapsIn(first + i, list),
     };

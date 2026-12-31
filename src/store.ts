@@ -1,6 +1,6 @@
 import { CATEGORIES, type Category } from "./core/categories";
 import { EVERY, VIA, type Commitment } from "./core/commitments";
-import { RULE_KINDS, type Data, type Rule } from "./core/ledger";
+import { RULE_KINDS, withoutCopies, type Data, type Rule } from "./core/ledger";
 import type { DebitStatement, Statement } from "./core/types";
 
 /** Everything lives in this browser's IndexedDB. There is no server. */
@@ -58,7 +58,7 @@ export async function loadAll(): Promise<Data> {
   ]);
   statements.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   debits.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
-  return { statements, debits, commitments, overrides, rules };
+  return { statements, debits: withoutCopies(debits), commitments, overrides, rules };
 }
 
 const put = (name: Store) => (value: unknown, key?: string) => write([name], (tx) => void tx.objectStore(name).put(value, key));
@@ -116,7 +116,7 @@ function isDebitStatement(v: unknown): v is DebitStatement {
   return (
     isObject(v) && typeof v.id === "string" && typeof v.account === "string" && (v.own === null || typeof v.own === "string") &&
     isDate(v.periodStart) && isDate(v.periodEnd) && numbers(v, ["opening", "closing", "setAside"]) && Array.isArray(v.mismatches) &&
-    Array.isArray(v.movements) &&
+    (v.doubtful === undefined || (Array.isArray(v.doubtful) && v.doubtful.every(isDate))) && Array.isArray(v.movements) &&
     v.movements.every((m) => isObject(m) && isDate(m.date) && typeof m.description === "string" && typeof m.concept === "string" &&
       (m.who === null || typeof m.who === "string") && numbers(m, ["amount"]))
   );

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { endAfter, occurrences, paymentsLeft, perMonth, type Commitment } from "../src/core/commitments";
 import { isDebit, parseDebit, shortCode } from "../src/core/debit";
-import { buildLedger, type Data } from "../src/core/ledger";
+import { buildLedger, withoutCopies, type Data } from "../src/core/ledger";
 import { parseStatement } from "../src/core/parse";
 import { readPdf } from "../src/core/pdf";
 import { averages, changes, health, monthlyTotals, predict } from "../src/core/trends";
@@ -41,6 +41,44 @@ describe("parseDebit", () => {
   it("reports a movement it could not read", () => {
     const rows = fakeDebit().filter((r) => !r.text.includes("OXXO"));
     expect(parseDebit(rows).mismatches.map((m) => m.check)).toEqual(["charges", "final"]);
+  });
+});
+
+describe("running balance", () => {
+  // Same statement, with the balance the bank prints after each movement.
+  const balances = ["21,000.00", "16,000.00", "15,750.00", "9,750.00", "9,250.00"];
+  const rows = () => {
+    let n = 0;
+    return fakeDebit().map((r) => (/^\d\d\/[A-Z]{3} \d/.test(r.text) ? { ...r, cells: [...r.cells, { x: 475, end: 513, text: balances[n++]! }] } : r));
+  };
+  const without = (texts: string[]) => rows().map((r) => (texts.some((x) => r.text.includes(x)) ? { ...r, cells: r.cells.filter((c) => c.x < 380 || c.x > 470) } : r));
+  it("agrees with a statement read well", () => expect(parseDebit(rows())).toMatchObject({ mismatches: [], doubtful: [] }));
+  it("recovers an unreadable amount in either direction", () => {
+    for (const name of ["RECIBIDOBANCO", "TERCERO"]) {
+      const d = parseDebit(without([name]));
+      expect(d.movements).toEqual(debit.movements);
+      expect(d.mismatches).toEqual([]);
+    }
+  });
+  it("says where a movement is missing", () => {
+    const d = parseDebit(rows().filter((r) => !r.text.includes("TERCERO")));
+    expect(d.doubtful).toEqual(["2024-12-20"]);
+    expect(d.mismatches.length).toBeGreaterThan(0);
+  });
+});
+
+describe("income", () => {
+  const with2 = { ...debit, movements: [...debit.movements, { date: "2024-12-12", description: "SPEI RECIBIDO", concept: "cena", who: "friend", amount: -90000 }] };
+  const friend = (rules: Data["rules"]) => buildLedger({ ...empty, debits: [with2], rules }).find((e) => e.name === "cena")!;
+  it("does not count a small sender until confirmed", () => {
+    expect(friend({})).toMatchObject({ kind: "deposit", counts: "none" });
+    expect(friend({ "who:friend": { kind: "income" } })).toMatchObject({ kind: "income", counts: "in" });
+    expect(friend({ "who:friend": { kind: "own" } })).toMatchObject({ kind: "own", counts: "none" });
+  });
+  it("counts a statement added twice only once", () => {
+    const copy = { ...debit, id: "copy", own: null };
+    expect(withoutCopies([copy, debit]).map((d) => d.id)).toEqual([debit.id]);
+    expect(withoutCopies([debit, { ...debit, id: "other", closing: 5 }])).toHaveLength(2);
   });
 });
 
@@ -172,9 +210,12 @@ it.runIf(existsSync(sample))("reads the real scrubbed statements together", asyn
   const read = (f: string) => readPdf(new Uint8Array(readFileSync(f)));
   const real = parseDebit(await read(sample));
   expect(real.mismatches).toEqual([]);
+  expect(real.doubtful).toEqual([]);
   expect(real.movements).toHaveLength(34);
   const data = { ...empty, debits: [real], statements: [parseStatement(await read("samples/sample-credit-1.pdf"))] };
   const paid = buildLedger(data).filter((e) => e.source === "debit" && e.kind === "card");
   expect(paid).toHaveLength(1);
   expect(paid[0]!.assumed).toBe(false);
+  // Only the salary-sized deposit counts before the person confirms the rest.
+  expect(buildLedger(data).filter((e) => e.counts === "in")).toHaveLength(1);
 });

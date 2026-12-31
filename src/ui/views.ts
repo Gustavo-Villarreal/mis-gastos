@@ -4,7 +4,7 @@ import type { Entry } from "../core/ledger";
 import { dailyPurchases, forecast, groupTotals, previousStatement, quickStats } from "../core/insights";
 import type { Mismatch, Plan, Statement } from "../core/types";
 import { dayChart, historyChart, splitBar, staircase } from "./charts";
-import { fullDate, h, longDay, money, month, rounded, shortMonth, weekdayName } from "./dom";
+import { day, fullDate, h, longDay, money, month, rounded, shortMonth, weekdayName } from "./dom";
 import { t } from "./es";
 import { categoryIcon, flowIcon, icon, statIcon } from "./icons";
 
@@ -24,13 +24,17 @@ const planName = (p: Plan): string => (isDeferred(p) ? t.categories.deferred : m
 
 // ------------------------------------------------------------------ summary
 
-export function mismatchNotice(st: { mismatches: Mismatch[] }): Node | null {
+export function mismatchNotice(st: { periodStart: string; periodEnd: string; mismatches: Mismatch[]; doubtful?: string[]; opening?: number }): Node | null {
   if (!st.mismatches.length) return null;
   return h("div", { class: "notice", role: "alert" },
     h("strong", {}, t.mismatchTitle),
+    h("p", {}, t.mismatchPeriod(`${day(st.periodStart)} al ${fullDate(st.periodEnd)}`)),
     h("p", {}, t.mismatchBody),
     h("ul", {}, ...st.mismatches.map((m) =>
-      h("li", {}, `${t.mismatch[m.check]}. ${t.mismatchRow(money(m.printed), money(m.computed))}`))));
+      h("li", {}, `${t.mismatch[m.check]}. ${t.mismatchRow(money(m.printed), money(m.computed))}`))),
+    // Debit statements saved by an older version never looked for the place.
+    st.opening !== undefined && !st.doubtful && h("p", {}, t.mismatchAgain),
+    !!st.doubtful?.length && h("p", {}, t.mismatchNear([...new Set(st.doubtful)].slice(0, 5).map(day).join(", "))));
 }
 
 function comparison(d: Digest, before: Digest | null): string {

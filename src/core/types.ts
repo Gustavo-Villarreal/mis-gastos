@@ -82,6 +82,8 @@ export interface DebitStatement {
   closing: number;
   /** Money in "apartados". */
   setAside: number;
+  /** Dates where the bank's running balance does not match what was read. */
+  doubtful?: string[];
   movements: DebitMovement[];
   mismatches: Mismatch[];
 }

@@ -6,7 +6,7 @@ import { averages, balanceNow, bestMonth, changes, completeMonths, health, predi
 import { flowChart, miniBars } from "./charts";
 import { day, fullDate, h, money, month, rounded } from "./dom";
 import { t } from "./es";
-import { categoryIcon, icon } from "./icons";
+import { categoryIcon, flowIcon, icon } from "./icons";
 import { groupList, mismatchNotice, section, type Child } from "./views";
 
 export interface Ctx { data: Data; entries: Entry[]; months: MonthTotals[]; month: string; today: string }
@@ -16,6 +16,7 @@ export interface MoneyActions {
   confirmLink(entry: Entry, yes: boolean): void;
   editCommitment(kind: Commitment["kind"], existing?: Commitment): void;
   openFixed(): void;
+  editEntry(entry: Entry): void;
 }
 
 const button = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
@@ -43,15 +44,41 @@ export function homeView(c: Ctx, actions: MoneyActions): Child[] {
         flow(t.home.income, m.income, "in"), flow(t.home.out, m.spent, ""),
         // With days missing, the difference would mean nothing.
         !m.gaps.length && h("p", {}, kept >= 0 ? t.home.kept(money(kept)) : t.home.short(money(-kept)))),
+      m.unconfirmed > 0 && h("p", { class: "muted" }, t.home.waiting(money(m.unconfirmed))),
       m.gaps.length > 0 && h("div", { class: "partial-note" }, h("strong", {}, t.home.partial),
         h("ul", {}, ...m.gaps.map((g) => h("li", {}, t.home.gap(g.account, day(g.from), day(g.to)))))),
       ...groupList(m, m.spent, actions.openCategory)),
     m.cardPayments > 0 && h("p", { class: "muted" }, t.home.cardPaid(money(m.cardPayments))),
     !c.data.debits.length && h("p", { class: "muted" }, t.home.noDebit),
     !c.data.statements.length && h("p", { class: "muted" }, t.home.noCard),
+    sourcesSection(m, actions),
     confirmSection(c, actions),
     upcomingSection(c, actions),
   ];
+}
+
+/** Every sender of the month, so the income figure can be checked and corrected. */
+function sourcesSection(m: MonthTotals, actions: MoneyActions): Child {
+  const senders = new Map<string, Entry[]>();
+  for (const e of m.entries) {
+    if (e.source !== "debit" || e.amount >= 0) continue;
+    const key = `${e.kind}|${e.key ?? e.id}`;
+    senders.set(key, [...(senders.get(key) ?? []), e]);
+  }
+  if (!senders.size) return null;
+  const total = (list: Entry[]) => -list.reduce((a, e) => a + e.amount, 0);
+  const state = (e: Entry) => e.kind === "income" ? t.home.counted : e.kind === "deposit" ? t.home.unconfirmed
+    : t.home.notCounted[e.kind as keyof typeof t.home.notCounted] ?? "";
+  const rows = [...senders.values()].sort((a, b) => total(b) - total(a));
+  return section(t.home.sources, h("p", { class: "muted" }, t.home.sourcesNote),
+    h("ul", { class: "list flush" }, ...rows.map((list) => {
+      const e = list[0]!;
+      return h("li", {}, h("button", { type: "button", class: "move", "aria-haspopup": "dialog", onclick: () => actions.editEntry(e) },
+        h("span", { class: "badge" }, icon(e.kind === "own" ? flowIcon.moved : flowIcon.income)),
+        h("span", { class: "grow" }, h("span", { class: "name" }, e.name),
+          h("span", { class: "muted block" }, `${list.map((x) => day(x.date)).join(", ")}. ${state(e)}`)),
+        h("span", { class: `amount${e.kind === "income" ? "" : " muted"}` }, money(total(list)))));
+    })));
 }
 
 function confirmSection(c: Ctx, actions: MoneyActions): Child {

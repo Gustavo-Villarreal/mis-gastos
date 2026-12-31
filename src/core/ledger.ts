@@ -18,7 +18,7 @@ export interface Data {
   commitments: Commitment[];
 }
 
-export type EntryKind = RuleKind | "loan" | "fee" | "instalment" | "deferred" | "payment" | "full-price";
+export type EntryKind = RuleKind | "loan" | "fee" | "instalment" | "deferred" | "payment" | "full-price" | "deposit";
 
 /** One movement of any account, ready to add up. */
 export interface Entry {
@@ -67,7 +67,7 @@ function defaultKind(m: DebitMovement, own: Set<string>): EntryKind {
 
 export function counting(kind: EntryKind): Entry["counts"] {
   if (kind === "income") return "in";
-  return ["own", "card", "borrowed", "payment", "full-price"].includes(kind) ? "none" : "out";
+  return ["own", "card", "borrowed", "payment", "full-price", "deposit"].includes(kind) ? "none" : "out";
 }
 
 function fixedCategory(kind: EntryKind): Category | null {
@@ -137,8 +137,37 @@ export function buildLedger(data: Data): Entry[] {
     });
   }
   entries.sort((a, b) => a.date.localeCompare(b.date));
+  setAsideDeposits(entries, data);
   linkCommitments(entries, data);
   return entries;
+}
+
+/**
+ * Small senders are not income until the person says so: they are often friends
+ * paying back, or the person's own money coming from another bank.
+ */
+function setAsideDeposits(entries: Entry[], data: Data): void {
+  const income = entries.filter((e) => e.kind === "income");
+  const totals = new Map<string, number>();
+  const sender = (e: Entry) => e.key ?? e.id;
+  for (const e of income) totals.set(sender(e), (totals.get(sender(e)) ?? 0) - e.amount);
+  const main = Math.max(0, ...totals.values());
+  for (const e of income) {
+    const said = ruleFor(data, e.id, e.key, e.amount) !== undefined || /NOMINA/.test(e.note);
+    if (said || totals.get(sender(e))! >= main * 0.2) continue;
+    e.kind = "deposit";
+    e.counts = "none";
+  }
+}
+
+/** The same statement can be added twice, as the original and as a scrubbed copy. */
+export function withoutCopies(debits: DebitStatement[]): DebitStatement[] {
+  const kept = new Map<string, DebitStatement>();
+  for (const d of debits) {
+    const key = [d.account, d.periodStart, d.periodEnd, d.opening, d.closing].join("|");
+    if (!kept.has(key) || (d.own && !kept.get(key)!.own)) kept.set(key, d);
+  }
+  return [...kept.values()];
 }
 
 function ruleFor(data: Data, id: string, key: string | null, amount: number): Rule | undefined {

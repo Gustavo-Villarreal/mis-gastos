@@ -4,7 +4,7 @@ import type { DebitMovement, DebitStatement, Mismatch, Row } from "./types";
 const ROW = /^(\d{2})\/([A-Z]{3}) \d{2}\/[A-Z]{3}\b/i;
 const MONEY = /^\$?[\d,]*\d\.\d{2}$/;
 /** Column edges of the movements table, in PDF points. */
-const DETAIL_LEFT = 98, DETAIL_INDENT = 140, REFERENCE_LEFT = 310, CHARGE_RIGHT = 425, CREDIT_RIGHT = 470;
+const DETAIL_LEFT = 98, DETAIL_INDENT = 140, REFERENCE_LEFT = 310, CHARGE_RIGHT = 425, CREDIT_RIGHT = 470, BALANCE_RIGHT = 525;
 const TRANSFER = /^SPEI|TERCERO|TRANSF|TRASPASO/i;
 
 export const isDebit = (rows: Row[]): boolean => rows.some((r) => /Detalle de Movimientos Realizados/i.test(r.text));
@@ -53,6 +53,20 @@ export function parseDebit(rows: Row[]): DebitStatement {
 
   const movements: DebitMovement[] = [];
   let details: string[] = [];
+  // The bank prints its balance after most movements. It shows where something
+  // was misread, and gives the amount when a single movement had none readable.
+  const doubtful: string[] = [];
+  let expected = opening;
+  let unread: DebitMovement[] = [];
+  const checkBalance = (row: Row, date: string) => {
+    const cell = row.cells.find((c) => MONEY.test(c.text) && end(c) > CREDIT_RIGHT && end(c) <= BALANCE_RIGHT);
+    if (!cell) return;
+    const printed = parseMoney(cell.text);
+    if (unread.length === 1) unread[0]!.amount = expected - printed;
+    else if (unread.length || printed !== expected) doubtful.push(date);
+    unread = [];
+    expected = printed;
+  };
   const finish = () => {
     const last = movements[movements.length - 1];
     if (last) readDetail(last, details);
@@ -70,17 +84,20 @@ export function parseDebit(rows: Row[]): DebitStatement {
     }
     finish();
     const money = row.cells.filter((c) => MONEY.test(c.text) && end(c) <= CREDIT_RIGHT && c.x >= REFERENCE_LEFT);
-    if (money.length !== 1) continue; // The totals check below reports it.
     // Movements have no year: use the latest one that does not pass the period.
     const monthDay = `${String(month + 1).padStart(2, "0")}-${date[1]}`;
     const year = Number(periodEnd.slice(0, 4));
-    movements.push({
+    const movement: DebitMovement = {
       date: `${year}-${monthDay}` <= periodEnd ? `${year}-${monthDay}` : `${year - 1}-${monthDay}`,
       description: row.cells.filter((c) => c.x >= DETAIL_LEFT && c.x < REFERENCE_LEFT).map((c) => c.text).join(" ")
         .replace(/^[A-Z]\d{2} /, "").replace(/\d{6,}/g, "").replace(/\s+/g, " ").trim().toUpperCase() || "SIN DESCRIPCION",
       concept: "", who: null,
-      amount: parseMoney(money[0]!.text) * (end(money[0]!) <= CHARGE_RIGHT ? 1 : -1),
-    });
+      amount: money.length === 1 ? parseMoney(money[0]!.text) * (end(money[0]!) <= CHARGE_RIGHT ? 1 : -1) : 0,
+    };
+    movements.push(movement);
+    if (money.length !== 1) unread.push(movement);
+    expected -= movement.amount;
+    checkBalance(row, movement.date);
   }
   finish();
 
@@ -100,6 +117,7 @@ export function parseDebit(rows: Row[]): DebitStatement {
   const own = number ? shortCode(number) : null;
   return {
     id: `debit|${account}|${own ?? ""}|${periodEnd}`, account, own, periodStart, periodEnd, opening, closing,
-    setAside: amountAfter(rows, /Saldo Global/i) ?? 0, movements, mismatches,
+    setAside: amountAfter(rows, /Saldo Global/i) ?? 0, movements: movements.filter((m) => m.amount !== 0), mismatches,
+    doubtful: [...doubtful, ...unread.map((m) => m.date)],
   };
 }
